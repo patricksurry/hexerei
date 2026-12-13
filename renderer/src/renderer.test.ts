@@ -1,127 +1,62 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { HexMapLoader } from '@hexmap/core';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { HexRenderer } from './index';
+import { describe, expect, it } from 'vitest';
+import * as renderer from './index.js';
+import { pointInRings } from './polygon.js';
+import { loadBattleForMoscow } from './test-fixtures.js';
 
-describe('HexRenderer (Headless)', () => {
-  let container: HTMLElement;
-
-  beforeEach(() => {
-    container = document.createElement('div');
-    container.style.width = '800px';
-    container.style.height = '600px';
-    // Mock clientWidth/Height since JSDOM doesn't handle layout
-    Object.defineProperty(container, 'clientWidth', { value: 800 });
-    Object.defineProperty(container, 'clientHeight', { value: 600 });
+describe('@hexmap/renderer', () => {
+  it('exposes only the pipeline stages at runtime', () => {
+    expect(Object.keys(renderer).sort()).toEqual([
+      'STYLE_PACKS',
+      'buildOrganicRegionPath',
+      'buildRenderGraph',
+      'classicStyle',
+      'createStylePack',
+      'renderSvg',
+      'samplePolyline',
+      'scatterAcrossRegions',
+      'solveEdgeChain',
+      'solveHexPath',
+      'topographicStyle',
+      'watercolorStyle',
+    ]);
   });
 
-  it('should render Battle for Moscow map correctly', () => {
-    const mapPath = join(__dirname, '../../maps/definitions/battle-for-moscow.hexmap.yaml');
-    const mapSource = readFileSync(mapPath, 'utf-8');
-    const mesh = HexMapLoader.load(mapSource);
-
-    const _renderer = new HexRenderer(mesh, {
-      element: container,
-      width: 800,
-      height: 600,
-      hexSize: 30,
-    });
-
-    const svg = container.querySelector('svg');
-    expect(svg).not.toBeNull();
-    expect(svg?.getAttribute('width')).toBe('800');
-
-    // Check grid group
-    const grid = container.querySelector('#grid');
-    expect(grid).not.toBeNull();
-
-    // Check hex count
-    const paths = grid?.querySelectorAll('path');
-    expect(paths?.length).toBe(147);
+  it('renders a real map in a customized style', () => {
+    const terrainMap = { forest: 'swamp' };
+    const style = renderer.createStylePack(renderer.STYLE_PACKS.classic, { id: 'custom' });
+    const svg = renderer.renderSvg(loadBattleForMoscow(), style, { terrainMap });
+    expect(svg).toMatch(/^<svg [^>]*>.*<\/svg>$/s);
+    expect(svg).toContain(String(renderer.classicStyle.terrain.swamp.fill));
+    expect(svg).not.toContain(String(renderer.classicStyle.terrain.forest.fill));
   });
 
-  it('should render labels with Offset coordinates', () => {
-    const mapPath = join(__dirname, '../../maps/definitions/battle-for-moscow.hexmap.yaml');
-    const mapSource = readFileSync(mapPath, 'utf-8');
-    const mesh = HexMapLoader.load(mapSource);
+  it('takes a real map from model to organic geometry', () => {
+    const graph = renderer.buildRenderGraph(loadBattleForMoscow());
+    const { hexSize, bounds } = graph;
 
-    const _renderer = new HexRenderer(mesh, {
-      element: container,
-      width: 800,
-      height: 600,
-      hexSize: 30,
-    });
+    const curves = [
+      ...graph.hexPaths.map((path) => renderer.solveHexPath(path, { hexSize })),
+      ...graph.edgeChains.map((chain) => renderer.solveEdgeChain(chain, { hexSize })),
+    ];
+    expect(curves.length).toBeGreaterThan(0);
+    for (const { d, points } of curves) {
+      expect(d).not.toMatch(/NaN|undefined/);
+      expect(renderer.samplePolyline(points, 0.2 * hexSize).length).toBeGreaterThan(0);
+      // Roads end at the map border and rivers may meander just beyond it.
+      for (const { x, y } of points) {
+        expect(x).toBeGreaterThan(bounds.minX - 0.4 * hexSize);
+        expect(x).toBeLessThan(bounds.maxX + 0.4 * hexSize);
+        expect(y).toBeGreaterThan(bounds.minY - 0.4 * hexSize);
+        expect(y).toBeLessThan(bounds.maxY + 0.4 * hexSize);
+      }
+    }
 
-    const labels = container.querySelectorAll('#labels text');
-    expect(labels.length).toBe(147);
-
-    // Check content of first label (Should be "0101" or similar offset)
-    const content = Array.from(labels).map((l) => l.textContent);
-    expect(content).toContain('0101');
-  });
-
-  it('should render terrain colors', () => {
-    const mapPath = join(__dirname, '../../maps/definitions/battle-for-moscow.hexmap.yaml');
-    const mapSource = readFileSync(mapPath, 'utf-8');
-    const mesh = HexMapLoader.load(mapSource);
-
-    new HexRenderer(mesh, {
-      element: container,
-      width: 800,
-      height: 600,
-      hexSize: 30,
-    });
-
-    const grid = container.querySelector('#grid');
-    const paths = grid?.querySelectorAll('path');
-    const fills = Array.from(paths || []).map((p) => p.getAttribute('fill'));
-
-    expect(fills).toContain('#aaddaa'); // Forest
-    expect(fills).toContain('#888888'); // City (e.g. Smolensk)
-  });
-
-  it('should support highlights', () => {
-    const mesh = HexMapLoader.load('hexmap: "1.0"\nlayout:\n  all: "0101 - 0202 fill"');
-    const renderer = new HexRenderer(mesh, {
-      element: container,
-      width: 800,
-      height: 600,
-      hexSize: 30,
-    });
-
-    const allIds = Array.from(mesh.getAllHexes()).map((h) => h.id);
-    renderer.highlight([allIds[0], allIds[1]]);
-
-    const highlights = container.querySelectorAll('#highlights path');
-    expect(highlights.length).toBe(2);
-    expect(highlights[0].getAttribute('fill')).toBe('rgba(255, 255, 0, 0.4)');
-
-    // Replace highlights
-    renderer.highlight([allIds[0]]);
-    expect(container.querySelectorAll('#highlights path').length).toBe(1);
-  });
-
-  it('should update reactively', () => {
-    const mapSource = 'hexmap: "1.0"\nlayout:\n  all: "0101"';
-    const mesh = HexMapLoader.load(mapSource);
-    const renderer = new HexRenderer(mesh, {
-      element: container,
-      width: 800,
-      height: 600,
-      hexSize: 30,
-    });
-
-    const grid = container.querySelector('#grid');
-    const initialFill = grid?.querySelector('path')?.getAttribute('fill');
-    expect(initialFill).toBe('#fff'); // unknown maps to #ffffff, but D3 might return #fff
-
-    // Update mesh — get actual hex ID from the mesh
-    const areaId = Array.from(mesh.getAllHexes())[0].id;
-    mesh.updateHex(areaId, { terrain: 'forest' });
-    renderer.update(mesh);
-
-    const updatedFill = grid?.querySelector('path')?.getAttribute('fill');
-    expect(updatedFill).toBe('#aaddaa'); // Forest
+    const forests = graph.regions
+      .filter((region) => region.terrain === 'forest')
+      .flatMap((region) => renderer.buildOrganicRegionPath(region, { hexSize }).rings);
+    const trees = renderer.scatterAcrossRegions(forests, { spacing: 0.3 * hexSize });
+    // Every one of the 25 forest hexes gets its share of trees.
+    expect(trees.length).toBeGreaterThan(25 * 10);
+    expect(trees.every((tree) => pointInRings(tree, forests))).toBe(true);
   });
 });

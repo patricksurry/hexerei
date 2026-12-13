@@ -1,0 +1,420 @@
+import { MapModel } from '@hexmap/canvas';
+import { Hex } from '@hexmap/core';
+import { describe, expect, it } from 'vitest';
+import { signedArea } from './polygon.js';
+import { buildRenderGraph } from './render-graph.js';
+import { distance, graphOf, loadBattleForMoscow, loadMap, SIZE } from './test-fixtures.js';
+import type { Point, RenderEdgeChain, RenderGraph, RenderHexPath, RenderRegion } from './types.js';
+
+const HEX_AREA = ((3 * Math.sqrt(3)) / 2) * SIZE ** 2;
+
+function only<T>(items: T[]): T {
+  expect(items).toHaveLength(1);
+  return items[0];
+}
+
+const closePoint = ({ x, y }: Point) => ({
+  x: expect.closeTo(x, 6),
+  y: expect.closeTo(y, 6),
+});
+
+const regionsOf = (graph: RenderGraph, terrain: string): RenderRegion[] =>
+  graph.regions.filter((r) => r.terrain === terrain);
+
+/** Asserts that consecutive chain vertices are exactly the endpoints of each edge. */
+function expectContiguous(chain: RenderEdgeChain) {
+  expect(chain.vertices).toHaveLength(chain.edges.length + 1);
+  expect(chain.vertexIds).toHaveLength(chain.vertices.length);
+  chain.edges.forEach((edge, i) => {
+    expect(distance(edge.a, chain.vertices[i])).toBeCloseTo(0);
+    expect(distance(edge.b, chain.vertices[i + 1])).toBeCloseTo(0);
+    expect(distance(edge.a, edge.b)).toBeCloseTo(SIZE);
+  });
+}
+
+describe('buildRenderGraph', () => {
+  describe('hex cells and bounds', () => {
+    it('emits every hex with world-space geometry and its map label', () => {
+      const graph = graphOf([]);
+      expect(graph.hexes).toHaveLength(25);
+      const cell = graph.hexes.find((h) => h.label === '0203');
+      expect(cell?.id).toBe(Hex.hexId(Hex.offsetToCube(2, 3, 'flat-down')));
+      expect(cell?.corners).toHaveLength(6);
+      for (const corner of cell?.corners ?? []) {
+        expect(distance(corner, cell?.center ?? corner)).toBeCloseTo(SIZE);
+      }
+    });
+
+    it('bounds exactly enclose all corners', () => {
+      const { bounds, hexes } = graphOf([]);
+      const xs = hexes.flatMap((h) => h.corners.map((c) => c.x));
+      const ys = hexes.flatMap((h) => h.corners.map((c) => c.y));
+      expect(bounds).toEqual({
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minY: Math.min(...ys),
+        maxY: Math.max(...ys),
+      });
+    });
+
+    it('scales linearly with hexSize and has a usable default', () => {
+      const model = loadMap([]);
+      const small = buildRenderGraph(model, { hexSize: 10 });
+      const large = buildRenderGraph(model, { hexSize: 20 });
+      expect(large.bounds.maxX).toBeCloseTo(small.bounds.maxX * 2);
+      // renderedHexPx defaults to hexSize, and detail is 'tactical' from 38px (design §4.3).
+      expect(buildRenderGraph(model).hexSize).toBeGreaterThanOrEqual(38);
+    });
+
+    it('separates base terrain, modifiers and elevation', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: forest, elevation: 3',
+        'at: "0202", terrain: fortification',
+        'at: "0202 0303", terrain: german_setup',
+        'at: "0202", terrain: fortification',
+        'at: "0202 - 0204", terrain: road',
+      ]);
+      const cell = graph.hexes.find((h) => h.label === '0202');
+      expect(cell?.baseTerrain).toBe('forest');
+      expect(cell?.modifiers).toEqual(['fortification', 'german_setup']);
+      expect(cell?.elevation).toBe(3);
+      expect(graph.hexes.find((h) => h.label === '0204')?.baseTerrain).toBe('clear');
+    });
+
+    it('lets a later base terrain replace an earlier one', () => {
+      const graph = graphOf(['at: "0202", terrain: forest', 'at: "0202", terrain: water']);
+      expect(graph.hexes.find((h) => h.label === '0202')?.baseTerrain).toBe('water');
+      expect(regionsOf(graph, 'forest')).toEqual([]);
+    });
+
+    it('handles a map without hexes', () => {
+      const graph = buildRenderGraph(
+        MapModel.load('hexmap: "1.0"\nlayout: { orientation: flat-down, all: "" }')
+      );
+      expect(graph.hexes).toEqual([]);
+      expect(graph.bounds).toEqual({ minX: 0, minY: 0, maxX: 0, maxY: 0 });
+    });
+  });
+
+  describe('map information', () => {
+    const informed = (metadata: string, layout = '') =>
+      buildRenderGraph(
+        MapModel.load(`
+hexmap: "1.0"
+metadata: { ${metadata} }
+layout: { orientation: flat-down, all: "0101 0303"${layout} }
+terrain:
+  hex: { forest: { style: { color: "#9ab878" } }, clear: {} }
+  edge: { river: { style: { stroke: "#2c6b96", stroke_width: 3 } } }
+`)
+      );
+
+    it('takes the title, and a subtitle from whichever credits are known', () => {
+      const credited = informed('title: Moscow, designer: Chadwick, publisher: GDW, date: "1986"');
+      expect(credited.title).toBe('Moscow');
+      expect(credited.subtitle).toBe('Chadwick · GDW · 1986');
+      expect(informed('title: Moscow, date: "1986"').subtitle).toBe('1986');
+      expect(informed('title: Moscow').subtitle).toBeUndefined();
+      expect(informed('id: untitled').title).toBeUndefined();
+    });
+
+    it('carries the advisory style of every terrain that has one', () => {
+      const { hex, edge, vertex } = informed('').terrainStyles;
+      expect(hex).toEqual({ forest: { color: '#9ab878' } });
+      expect(edge.river.stroke).toBe('#2c6b96');
+      expect(edge.river.stroke_width).toBe(3);
+      expect(vertex).toEqual({});
+    });
+
+    it('reads the bearing of true north, which is up by default', () => {
+      expect(informed('').bearing).toBe(0);
+      expect(informed('', ', georeference: { bearing: 30 }').bearing).toBe(30);
+    });
+
+    it('outlines each contiguous land mass', () => {
+      const { land, hexes } = informed('');
+      expect(land).toHaveLength(2);
+      expect(land.map(({ outer }) => outer.length)).toEqual([6, 6]);
+      expect(land[0].outer).toEqual(expect.arrayContaining(hexes[0].corners.map(closePoint)));
+      const around = graphOf([]).land;
+      expect(only(around).holes).toEqual([]);
+    });
+  });
+
+  describe.each(['flat-down', 'pointy-right'] as Hex.Orientation[])('regions (%s)', (o) => {
+    it('outlines a single hex with its own corners', () => {
+      const graph = graphOf(['at: "0303", terrain: forest'], o);
+      const region = only(regionsOf(graph, 'forest'));
+      const cell = graph.hexes.find((h) => h.label === '0303');
+      expect(region.outer).toHaveLength(6);
+      expect(region.holes).toEqual([]);
+      for (const corner of cell?.corners ?? []) {
+        expect(Math.min(...region.outer.map((p) => distance(p, corner)))).toBeCloseTo(0);
+      }
+      expect(signedArea(region.outer)).toBeCloseTo(HEX_AREA);
+    });
+
+    it('merges adjacent hexes, dropping the shared hexside', () => {
+      const region = only(regionsOf(graphOf(['at: "0302 0303", terrain: forest'], o), 'forest'));
+      expect(region.hexIds).toHaveLength(2);
+      expect(region.outer).toHaveLength(10);
+      expect(signedArea(region.outer)).toBeCloseTo(2 * HEX_AREA);
+    });
+
+    it('keeps a ring with an interior hole, wound the opposite way', () => {
+      // All of the 5x5 except the center and one other isolated hex.
+      const graph = graphOf(
+        ['at: "0101 - 0501 - 0505 - 0105 fill exclude 0202 0404", terrain: forest'],
+        o
+      );
+      const region = only(regionsOf(graph, 'forest'));
+      expect(region.hexIds).toHaveLength(23);
+      expect(region.holes).toHaveLength(2);
+      for (const hole of region.holes) {
+        expect(hole).toHaveLength(6);
+        expect(signedArea(hole)).toBeCloseTo(-HEX_AREA);
+      }
+      expect(signedArea(region.outer)).toBeCloseTo(25 * HEX_AREA);
+    });
+
+    it('splits disconnected hexes into separate regions', () => {
+      const regions = regionsOf(graphOf(['at: "0101 0505", terrain: forest'], o), 'forest');
+      expect(regions).toHaveLength(2);
+      expect(new Set(regions.map((r) => r.id)).size).toBe(2);
+    });
+  });
+
+  describe('region membership', () => {
+    it('merges contiguous hexes contributed by different features and collects labels', () => {
+      const graph = graphOf([
+        'at: "0302", terrain: forest, label: "North Wood"',
+        'at: "0303", terrain: forest, label: "South Wood"',
+        'at: "0101", terrain: forest, label: "Elsewhere"',
+      ]);
+      const merged = regionsOf(graph, 'forest').find((r) => r.hexIds.length === 2);
+      expect(merged?.labels).toEqual(['North Wood', 'South Wood']);
+    });
+
+    it('builds modifier regions alongside the base terrain they overlay', () => {
+      const graph = graphOf([
+        'at: "0302 0303", terrain: forest',
+        'at: "0303 0304", terrain: fortification',
+      ]);
+      expect(only(regionsOf(graph, 'forest'))).toMatchObject({ modifier: false });
+      expect(only(regionsOf(graph, 'fortification'))).toMatchObject({ modifier: true });
+      expect(only(regionsOf(graph, 'forest')).hexIds).toHaveLength(2);
+    });
+
+    it('does not build regions for paths, settlements or setup badges', () => {
+      const graph = graphOf([
+        'at: "0201", terrain: city',
+        'at: "0202", terrain: german_setup',
+        'at: "0301 - 0303", terrain: road',
+      ]);
+      expect(new Set(graph.regions.map((r) => r.terrain))).toEqual(new Set(['clear']));
+    });
+
+    it('ignores feature hexes outside the map', () => {
+      const graph = graphOf(['at: "0505 0506 0909", terrain: forest']);
+      expect(only(regionsOf(graph, 'forest')).hexIds).toHaveLength(1);
+    });
+
+    it('treats undeclared terrain as a base area', () => {
+      const graph = graphOf(['at: "0202", terrain: moor']);
+      expect(only(regionsOf(graph, 'moor')).modifier).toBe(false);
+    });
+  });
+
+  describe('edge chains', () => {
+    it('orders scattered edges vertex-to-vertex', () => {
+      // N, NE, SE, S of one hex, listed out of order.
+      const graph = graphOf(['at: "0303/N 0303/S 0303/NE 0303/SE", terrain: river, label: "Dee"']);
+      const chain = only(graph.edgeChains);
+      expect(chain).toMatchObject({ terrain: 'river', labels: ['Dee'], closed: false });
+      expect(chain.startJunction || chain.endJunction).toBe(false);
+      expect(chain.edges).toHaveLength(4);
+      expectContiguous(chain);
+    });
+
+    it('runs in authored order, whichever end is listed first', () => {
+      const idsOf = (at: string) =>
+        only(graphOf([`at: "${at}", terrain: river`]).edgeChains).edges.map((e) => e.edgeId);
+      const forward = idsOf('0303/N 0303/NE 0303/SE');
+      expect(idsOf('0303/SE 0303/NE 0303/N')).toEqual([...forward].reverse());
+    });
+
+    it('joins touching features of the same terrain but not of different terrains', () => {
+      const graph = graphOf([
+        'at: "0303/N", terrain: river, label: "Upper"',
+        'at: "0303/NE", terrain: river, label: "Lower"',
+        'at: "0303/SE", terrain: canal',
+      ]);
+      const river = only(graph.edgeChains.filter((c) => c.terrain === 'river'));
+      expect(river.edges).toHaveLength(2);
+      expect(river.labels).toEqual(['Upper', 'Lower']);
+      expect(graph.edgeChains.filter((c) => c.terrain === 'canal')).toHaveLength(1);
+    });
+
+    it('splits at a confluence and marks the junction ends', () => {
+      // The three hexsides meeting at 0303's E corner, two of them extended by an extra edge.
+      const graph = graphOf(['at: "0303/NE 0303/SE 0303/N 0403/S 0403/SE", terrain: river']);
+      const junctionEnds = graph.edgeChains.flatMap((c) => [
+        ...(c.startJunction ? [c.vertexIds[0]] : []),
+        ...(c.endJunction ? [c.vertexIds[c.vertexIds.length - 1]] : []),
+      ]);
+      expect(graph.edgeChains).toHaveLength(3);
+      expect(junctionEnds).toHaveLength(3);
+      expect(new Set(junctionEnds).size).toBe(1);
+      expect(graph.edgeChains.flatMap((c) => c.edges)).toHaveLength(5);
+      graph.edgeChains.forEach(expectContiguous);
+    });
+
+    it('closes a loop around a hex', () => {
+      const graph = graphOf([
+        'at: "0303/N 0303/NE 0303/SE 0303/S 0303/SW 0303/NW", terrain: river',
+      ]);
+      const chain = only(graph.edgeChains);
+      expect(chain.closed).toBe(true);
+      expect(chain.vertexIds[0]).toBe(chain.vertexIds[6]);
+      expectContiguous(chain);
+    });
+
+    it('works along the map border and deduplicates repeated edges', () => {
+      const graph = graphOf(['at: "0101/N 0101/NW 0101/N", terrain: river']);
+      expect(only(graph.edgeChains).edges).toHaveLength(2);
+    });
+
+    it('is contiguous on pointy-top maps', () => {
+      const graph = graphOf(['at: "0303/NE 0303/E 0303/SE", terrain: river'], 'pointy-right');
+      expectContiguous(only(graph.edgeChains));
+    });
+  });
+
+  describe('hex paths', () => {
+    const roadOf = (at: string, o?: Hex.Orientation): RenderHexPath =>
+      only(graphOf([`at: "${at}", terrain: road, label: "A1"`], o).hexPaths);
+
+    it.each([
+      'flat-down',
+      'pointy-right',
+    ] as Hex.Orientation[])('records the shared hexside between consecutive hexes (%s)', (o) => {
+      const path = roadOf('0101 - 0304', o);
+      expect(path).toMatchObject({ terrain: 'road', label: 'A1' });
+      expect(path.centers).toHaveLength(path.hexIds.length);
+      expect(path.crossings).toHaveLength(path.hexIds.length - 1);
+      path.crossings.forEach((crossing, i) => {
+        const [from, to] = [path.centers[i], path.centers[i + 1]];
+        expect(crossing.midpoint.x).toBeCloseTo((from.x + to.x) / 2);
+        expect(crossing.midpoint.y).toBeCloseTo((from.y + to.y) / 2);
+        for (const v of [crossing.a, crossing.b]) {
+          expect(distance(v, from)).toBeCloseTo(SIZE);
+          expect(distance(v, to)).toBeCloseTo(SIZE);
+        }
+      });
+    });
+
+    it('has no exits by default', () => {
+      const path = roadOf('0101 - 0103');
+      expect(path.startEdge).toBeUndefined();
+      expect(path.endEdge).toBeUndefined();
+    });
+
+    it('carries border exits with hexside midpoints', () => {
+      const path = roadOf('0101/N - 0101 - 0105 - 0105/S');
+      const inradius = (Math.sqrt(3) / 2) * SIZE;
+      expect(path.startEdge?.midpoint.x).toBeCloseTo(path.centers[0].x);
+      expect(path.startEdge?.midpoint.y).toBeCloseTo(path.centers[0].y - inradius);
+      expect(path.endEdge?.midpoint.y).toBeCloseTo(path.centers[4].y + inradius);
+    });
+
+    it('keeps a single-hex path only when it has an exit', () => {
+      expect(roadOf('0101/N - 0101').hexIds).toHaveLength(1);
+      expect(graphOf(['at: "0101", terrain: road']).hexPaths).toEqual([]);
+    });
+
+    it('emits one path per segment with unique IDs', () => {
+      const { hexPaths } = graphOf(['at: "0101 - 0103, 0301 - 0303", terrain: road']);
+      expect(hexPaths).toHaveLength(2);
+      expect(new Set(hexPaths.map((p) => p.id)).size).toBe(2);
+    });
+
+    it('treats edge terrain traced through hexes as a path', () => {
+      const graph = graphOf(['at: "0101 - 0103", terrain: river']);
+      expect(only(graph.hexPaths).terrain).toBe('river');
+      expect(regionsOf(graph, 'river')).toEqual([]);
+    });
+  });
+
+  describe('point features', () => {
+    it('extracts settlements, badges and vertex features', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: city, label: "Rzhev", tags: "victory rail"',
+        'at: "0301 0302", terrain: german_setup, label: "Setup"',
+        'at: "0303.1", terrain: bridge',
+      ]);
+      expect(graph.points.map((p) => [p.kind, p.terrain, p.label])).toEqual([
+        ['settlement', 'city', 'Rzhev'],
+        ['badge', 'german_setup', 'Setup'],
+        ['badge', 'german_setup', undefined], // a label is shown once per feature
+        ['vertex', 'bridge', undefined],
+      ]);
+      const [city, , , bridge] = graph.points;
+      expect(city.tags).toEqual(['victory', 'rail']);
+      const at = (label: string) => graph.hexes.find((h) => h.label === label);
+      expect(city.position).toEqual(at('0202')?.center);
+      expect(distance(bridge.position, at('0303')?.corners[1] ?? city.position)).toBeCloseTo(0);
+    });
+
+    it('deduplicates repeated placements and skips off-map hexes', () => {
+      const graph = graphOf(['at: "0202 0909", terrain: city', 'at: "0202", terrain: city']);
+      expect(graph.points).toHaveLength(1);
+    });
+
+    it('keeps a label supplied by a later placement of the same feature', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: city',
+        'at: "0202", terrain: city, label: "Tula"',
+      ]);
+      expect(only(graph.points).label).toBe('Tula');
+    });
+
+    it('recognizes settlements that are declared as base terrain', () => {
+      const graph = graphOf(['at: "0202", terrain: forest', 'at: "0202", terrain: major_city']);
+      expect(only(graph.points).kind).toBe('settlement');
+      expect(graph.hexes.find((h) => h.label === '0202')?.baseTerrain).toBe('forest');
+    });
+  });
+
+  describe('Battle for Moscow', () => {
+    const graph = buildRenderGraph(loadBattleForMoscow(), { hexSize: SIZE });
+
+    it('extracts the full set of primitives', () => {
+      expect(graph.hexes).toHaveLength(140);
+      const forestHexes = regionsOf(graph, 'forest').flatMap((r) => r.hexIds);
+      expect(forestHexes).toHaveLength(25);
+      expect(regionsOf(graph, 'fortification').flatMap((r) => r.labels)).toContain(
+        'Mozhaisk Defense Line'
+      );
+      expect(graph.points.filter((p) => p.kind === 'settlement')).toHaveLength(11);
+      expect(graph.points.filter((p) => p.terrain === 'soviet_setup')).toHaveLength(13);
+      expect(graph.edgeChains.flatMap((c) => c.labels)).toContain('Moskva');
+      graph.edgeChains.forEach(expectContiguous);
+    });
+
+    it('places all 11 railroad exits on the outer border', () => {
+      const exits = graph.hexPaths.flatMap((p) => [p.startEdge, p.endEdge]).filter(Boolean);
+      expect(exits).toHaveLength(11);
+      // A border hexside belongs to exactly one on-map hex.
+      for (const exit of exits) {
+        const touching = graph.hexes.filter(
+          (h) => exit && distance(h.center, exit.midpoint) < SIZE * 0.9
+        );
+        expect(touching).toHaveLength(1);
+      }
+    });
+
+    it('is deterministic', () => {
+      expect(buildRenderGraph(loadBattleForMoscow(), { hexSize: SIZE })).toEqual(graph);
+    });
+  });
+});

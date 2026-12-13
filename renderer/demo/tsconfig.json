@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "types": ["vite/client"],
+    "paths": {
+      "@hexmap/core": ["../../core/src/index.ts"],
+      "@hexmap/canvas": ["../../canvas/src/index.ts"],
+      "@hexmap/renderer": ["../src/index.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

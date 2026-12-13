@@ -1,0 +1,106 @@
+:root {
+  --ink: #e9e2d0;
+  --muted: #a89f8a;
+  --panel: #2b2a26;
+  --field: #3a3832;
+  --accent: #d9a441;
+  color-scheme: dark;
+}
+
+body {
+  display: grid;
+  grid-template-columns: 17rem 1fr;
+  height: 100vh;
+  margin: 0;
+  background: #1f1e1b;
+  color: var(--ink);
+  font:
+    0.875rem / 1.4 system-ui,
+    sans-serif;
+}
+
+#controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1rem;
+  overflow-y: auto;
+  background: var(--panel);
+}
+
+h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+h2 {
+  margin: 0.9rem 0 0.1rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--field);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+label {
+  display: flex;
+  justify-content: space-between;
+}
+
+output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+select,
+button,
+input[type="number"] {
+  padding: 0.4rem 0.5rem;
+  border: 1px solid #55524a;
+  border-radius: 4px;
+  background: var(--field);
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+input[type="range"] {
+  margin: 0 0 0.3rem;
+  accent-color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#status {
+  margin: 0.3rem 0 0;
+  color: var(--muted);
+}
+
+#stage {
+  min-width: 0;
+  min-height: 0;
+  padding: 1rem;
+}
+
+#stage svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 45rem) {
+  body {
+    grid-template: auto 70vh / 1fr;
+    height: auto;
+  }
+}

@@ -8,20 +8,18 @@ export default defineConfig({
   build: {
     lib: {
       entry: resolve(__dirname, 'src/index.ts'),
-      name: 'HexRenderer',
+      name: 'HexmapRenderer',
       fileName: 'hexmap-renderer',
       formats: ['es', 'umd'],
     },
     rollupOptions: {
-      external: ['d3', '@hexmap/core'],
+      external: ['@hexmap/core', '@hexmap/canvas'],
       output: {
         globals: {
-          d3: 'd3',
+          '@hexmap/core': 'HexmapCore',
+          '@hexmap/canvas': 'HexmapCanvas',
         },
       },
     },
-  },
-  test: {
-    environment: 'jsdom',
   },
 });

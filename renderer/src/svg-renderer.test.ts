@@ -1,0 +1,505 @@
+// @vitest-environment jsdom
+import { MapModel } from '@hexmap/canvas';
+import { describe, expect, it, vi } from 'vitest';
+import { buildRenderGraph } from './render-graph.js';
+import { createStylePack, STYLE_PACKS } from './style-packs/index.js';
+import { renderSvg, resolveDetailLevel } from './svg-renderer.js';
+import { distance, graphOf, loadBattleForMoscow } from './test-fixtures.js';
+import type { RenderGraph, RenderOptions, StylePack, WorldRect } from './types.js';
+
+const moscow = loadBattleForMoscow();
+const moscowGraph = buildRenderGraph(moscow);
+const R = moscowGraph.hexSize;
+
+/** Parses strictly as XML; jsdom reports malformed markup as a <parsererror>. */
+function parse(svg: string): Document {
+  const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  expect(document.querySelector('parsererror')?.textContent).toBeUndefined();
+  expect(document.documentElement.tagName).toBe('svg');
+  return document;
+}
+
+const render = (
+  graph: RenderGraph = moscowGraph,
+  style: StylePack | string = 'classic',
+  options: RenderOptions = {}
+) => parse(renderSvg(graph, style, options));
+
+const countIn = (document: Document, selector: string) =>
+  document.querySelectorAll(selector).length;
+const layer = (document: Document, name: string) => document.querySelector(`[data-layer=${name}]`);
+const layerNames = (document: Document) =>
+  [...document.querySelectorAll('[data-layer]')].map((g) => g.getAttribute('data-layer'));
+const textsIn = (document: Document, name: string) =>
+  [...(layer(document, name)?.querySelectorAll('text') ?? [])].map((t) => t.textContent);
+
+/** A square view of the given radius around a hex. */
+function viewAround(label: string, radius: number): WorldRect {
+  const center = moscowGraph.hexes.find((hex) => hex.label === label)?.center ?? { x: 0, y: 0 };
+  return {
+    minX: center.x - radius,
+    minY: center.y - radius,
+    maxX: center.x + radius,
+    maxY: center.y + radius,
+  };
+}
+
+describe('resolveDetailLevel', () => {
+  it('returns an explicit level whatever the size', () => {
+    expect(resolveDetailLevel({ detail: 'overview' }, 100)).toBe('overview');
+    expect(resolveDetailLevel({ detail: 'tactical', renderedHexPx: 5 }, 5)).toBe('tactical');
+  });
+
+  it.each([
+    [15.9, 'overview'],
+    [16, 'operational'],
+    [37.9, 'operational'],
+    [38, 'tactical'],
+  ])('derives the level from a hex radius of %d px: %s', (px, level) => {
+    expect(resolveDetailLevel({ detail: 'auto', renderedHexPx: px }, 100)).toBe(level);
+    expect(resolveDetailLevel({ renderedHexPx: px }, 100)).toBe(level);
+    expect(resolveDetailLevel({}, px)).toBe(level);
+  });
+});
+
+describe('renderSvg', () => {
+  describe.each(Object.keys(STYLE_PACKS))('Battle for Moscow in %s', (id) => {
+    const svg = renderSvg(moscow, id);
+    const document = parse(svg);
+
+    it('has finite geometry throughout', () => {
+      expect(svg).not.toMatch(/NaN|undefined|Infinity|\[object/);
+    });
+
+    it('stacks its layers in cartographic order', () => {
+      const names = layerNames(document);
+      const expected = ['substrate', 'modifiers', 'terrain', 'scatter', 'edges', 'routes'];
+      expected.push('settlements', 'grid', 'coords', 'badges', 'labels', 'furniture');
+      expect(names).toEqual(expected);
+    });
+
+    it('refers only to definitions it contains, and defines each once', () => {
+      const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      const references = [...svg.matchAll(/url\(#([^)]+)\)/g)].map((match) => match[1]);
+      expect(references.length).toBeGreaterThan(0);
+      expect(ids).toEqual(expect.arrayContaining(references));
+    });
+
+    it('shows the title, credits, coordinates and names from the map', () => {
+      const furniture = textsIn(document, 'furniture');
+      expect(furniture).toContain('BATTLE FOR MOSCOW');
+      expect(furniture).toContain("Frank Chadwick · Game Designers' Workshop · 1986");
+      expect(textsIn(document, 'coords')).toHaveLength(140);
+      expect(textsIn(document, 'labels')).toEqual(
+        expect.arrayContaining(['Moscow', 'Smolensk', 'Oka', 'Moskva', 'Vyazma Defense Line'])
+      );
+    });
+
+    it('is deterministic by seed', () => {
+      expect(renderSvg(loadBattleForMoscow(), id)).toBe(svg);
+      expect(renderSvg(moscow, id, { seed: 99 })).toBe(renderSvg(moscow, id, { seed: 99 }));
+      expect(renderSvg(moscow, id, { seed: 99 })).not.toBe(svg);
+    });
+
+    it('renders a prebuilt graph exactly like its model', () => {
+      expect(renderSvg(moscowGraph, id)).toBe(svg);
+    });
+  });
+
+  it('letters rivers clear of cities and their names', () => {
+    const labels = layer(render(), 'labels')?.querySelectorAll('text') ?? [];
+    const anchors = new Map(
+      [...labels].map((label) => [
+        label.textContent,
+        { x: Number(label.getAttribute('x')), y: Number(label.getAttribute('y')) },
+      ])
+    );
+    const rivers = ['Oka', 'Dnieper', 'Moskva'];
+    for (const river of rivers) {
+      const at = anchors.get(river) ?? { x: 0, y: 0 };
+      for (const { label, position } of moscowGraph.points) {
+        if (!label) continue;
+        expect(distance(at, position)).toBeGreaterThan(0.8 * R);
+        expect(distance(at, anchors.get(label) ?? at)).toBeGreaterThan(0.8 * R);
+      }
+    }
+  });
+
+  it('moves badges aside where a city occupies the middle of the hex', () => {
+    const graph = graphOf(['at: "0202 0404", terrain: german_setup', 'at: "0202", terrain: city']);
+    const badges = layer(render(graph, 'classic', { detail: 'tactical' }), 'badges')?.children;
+    const centerOf = (badge?: Element) => {
+      const numbers = (badge?.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
+      const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+      return {
+        x: mean(numbers.filter((_, i) => i % 2 === 0)),
+        y: mean(numbers.filter((_, i) => i % 2 === 1)),
+      };
+    };
+    const offsets = ['0202', '0404'].map((label, i) => {
+      const center = graph.hexes.find((hex) => hex.label === label)?.center ?? { x: 0, y: 0 };
+      return distance(centerOf(badges?.[i]), center) / graph.hexSize;
+    });
+    expect(offsets[0]).toBeGreaterThan(0.45);
+    expect(offsets[0]).toBeLessThan(0.7);
+    expect(offsets[1]).toBeLessThan(0.01);
+  });
+
+  it('draws vertex features such as bridges at their vertex', () => {
+    const graph = graphOf(['at: "0303.1", terrain: bridge, label: "Remagen"']);
+    const [{ position }] = graph.points;
+    const document = render(graph, 'classic', { detail: 'tactical' });
+    const coordinates = layer(document, 'settlements')
+      ?.querySelector('path')
+      ?.getAttribute('d')
+      ?.match(/-?[\d.]+/g)
+      ?.map(Number);
+    const xs = coordinates?.filter((_, i) => i % 2 === 0) ?? [];
+    expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(position.x, 1);
+    expect(textsIn(document, 'labels')).toEqual(['Remagen']);
+  });
+
+  it('defaults to a built-in style and rejects unknown ones', () => {
+    expect(renderSvg(moscowGraph)).toBe(renderSvg(moscowGraph, 'watercolor'));
+    expect(() => renderSvg(moscowGraph, 'cubist')).toThrow(/cubist/);
+  });
+
+  it('scales a model to the requested hexSize', () => {
+    const width = (svg: string) => parse(svg).documentElement.getAttribute('width');
+    const small = Number(width(renderSvg(moscow, 'classic', { hexSize: 22 })));
+    expect(Number(width(renderSvg(moscow, 'classic')))).toBeCloseTo(2 * small, 0);
+  });
+
+  it('renders an empty map', () => {
+    const empty = MapModel.load('hexmap: "1.0"\nlayout: { orientation: flat-down, all: "" }');
+    for (const id of Object.keys(STYLE_PACKS)) parse(renderSvg(empty, id));
+  });
+
+  it('shows text and colors from the map literally, never as markup', () => {
+    const hostile = MapModel.load(`
+hexmap: "1.0"
+metadata: { title: "<script>alert(1)</script> & co" }
+layout: { orientation: flat-down, all: "0101" }
+terrain: { hex: { lava: { style: { color: '"/><script>' } } } }
+features:
+  - { at: "0101", terrain: lava }
+  - { at: "0101", terrain: city, label: "</text><script>" }
+`);
+    const document = parse(renderSvg(hostile, 'classic'));
+    expect(countIn(document, 'script')).toBe(0);
+    expect(textsIn(document, 'labels')).toContain('</text><script>');
+  });
+
+  it('turns the compass to the bearing of true north', () => {
+    const compass = (bearing: number) =>
+      render({ ...moscowGraph, bearing }, 'topographic')
+        .querySelector('[data-part=compass]')
+        ?.getAttribute('transform');
+    expect(compass(0)).toContain('rotate(0)');
+    expect(compass(30)).toContain('rotate(30)');
+  });
+
+  describe('terrain binding', () => {
+    const wooded = graphOf(['at: "0202 0203", terrain: forest', 'at: "0404/N", terrain: canal']);
+    const style = createStylePack('classic', {
+      terrain: { forest: { fill: '#00aa00' }, water: { fill: '#0000aa' } },
+    });
+    const fills = (options: RenderOptions) =>
+      [...(layer(render(wooded, style, options), 'terrain')?.querySelectorAll('path') ?? [])].map(
+        (path) => path.getAttribute('fill')
+      );
+
+    it('draws terrain with its own recipe, or the one terrainMap selects', () => {
+      expect(fills({})).toContain('#00aa00');
+      const mapped = fills({ terrainMap: { forest: 'water' } });
+      expect(mapped).toContain('#0000aa');
+      expect(mapped).not.toContain('#00aa00');
+    });
+
+    it('draws aliased terrain with the recipe of its synonym', () => {
+      const red = createStylePack('classic', { terrain: { river: { stroke: '#ff0000' } } });
+      expect(layer(render(wooded, red), 'edges')?.innerHTML).toContain('#ff0000');
+    });
+
+    it('draws unknown terrain in the colors the map suggests', () => {
+      const volcanic = MapModel.load(`
+hexmap: "1.0"
+layout: { orientation: flat-down, all: "0101 - 0303" }
+terrain:
+  hex:
+    lava: { style: { color: "#ff3300" } }
+    tramway: { path: true, style: { stroke: "#00ff99" } }
+    hut_setup: { modifier: true, style: { color: "#123456" } }
+  edge: { wall: { style: { stroke: "#654321" } } }
+  vertex: { beacon: { style: { color: "#abcdef" } } }
+features:
+  - { at: "0101", terrain: lava }
+  - { at: "0101 - 0303", terrain: tramway }
+  - { at: "0202", terrain: hut_setup }
+  - { at: "0202/N", terrain: wall }
+  - { at: "0202.0", terrain: beacon }
+`);
+      const document = parse(renderSvg(volcanic, 'classic'));
+      expect(layer(document, 'terrain')?.innerHTML).toContain('fill="#ff3300"');
+      expect(layer(document, 'routes')?.innerHTML).toContain('stroke="#00ff99"');
+      expect(layer(document, 'badges')?.innerHTML).toContain('fill="#123456"');
+      expect(layer(document, 'edges')?.innerHTML).toContain('stroke="#654321"');
+      expect(layer(document, 'settlements')?.innerHTML).toContain('fill="#abcdef"');
+    });
+
+    it('draws rivers traced hex by hex beneath the roads, like any other river', () => {
+      const traced = graphOf(['at: "0101 - 0404", terrain: river']);
+      const document = render(traced);
+      expect(layer(document, 'edges')).not.toBeNull();
+      expect(layer(document, 'routes')).toBeNull();
+    });
+  });
+
+  describe('style knobs', () => {
+    const gridPath = (mode: StylePack['grid']['mode']) =>
+      layer(render(moscowGraph, createStylePack('classic', { grid: { mode } })), 'grid')
+        ?.querySelector('path')
+        ?.getAttribute('d');
+
+    it('draws each hexside once as a full line, two ticks or not at all', () => {
+      const sides = new Set(
+        moscowGraph.hexes.flatMap(({ corners }) =>
+          corners.map((a, i) => {
+            const b = corners[(i + 1) % 6];
+            return `${(a.x + b.x).toFixed(1)},${(a.y + b.y).toFixed(1)}`;
+          })
+        )
+      ).size;
+      expect(gridPath('full')?.match(/M/g)).toHaveLength(sides);
+      expect(gridPath('ticks')?.match(/M/g)).toHaveLength(2 * sides);
+      expect(gridPath('none')).toBeUndefined();
+    });
+
+    it('draws a dot at every vertex', () => {
+      const round = (n: number) => Math.round(n * 100) / 100 + 0;
+      const vertices = new Set(
+        moscowGraph.hexes.flatMap(({ corners }) =>
+          corners.map((c) => `${round(c.x)} ${round(c.y)}`)
+        )
+      ).size;
+      expect(gridPath('dots')?.match(/M/g)).toHaveLength(vertices);
+    });
+
+    it('omits coordinates and furniture on request', () => {
+      const bare = createStylePack('watercolor', {
+        substrate: { vignette: false, paperGrainOpacity: 0 },
+        grid: { showCoords: false },
+        furniture: { showTitle: false, showCompass: false },
+      });
+      const document = render(moscowGraph, bare);
+      expect(layerNames(document)).not.toContain('coords');
+      expect(layerNames(document)).not.toContain('furniture');
+      const height = (d: Document) => Number(d.documentElement.getAttribute('height'));
+      expect(height(document)).toBeLessThan(height(render(moscowGraph, 'watercolor')));
+    });
+
+    it('follows the geometry knobs', () => {
+      const pack = (geometry: Partial<StylePack['geometry']>) =>
+        render(moscowGraph, createStylePack('classic', { geometry }));
+      const changed = (geometry: Partial<StylePack['geometry']>, name: string) =>
+        layer(pack(geometry), name)?.innerHTML !== layer(pack({}), name)?.innerHTML;
+      expect(changed({ regionNoiseLowAmp: 0 }, 'terrain')).toBe(true);
+      expect(changed({ hexPathRelaxation: 0 }, 'routes')).toBe(true);
+      expect(changed({ riverMeanderAmp: 0 }, 'edges')).toBe(true);
+      expect(changed({ riverMeanderAmp: 0 }, 'routes')).toBe(false);
+    });
+  });
+
+  describe('railroad junctions', () => {
+    it.each(['2602', '2801'])('runs every line through %s exactly', (label) => {
+      const center = moscowGraph.hexes.find((hex) => hex.label === label)?.center;
+      const at = [center?.x, center?.y].map((n) => Number(n?.toFixed(3))).join(' ');
+      const d = layer(render(), 'routes')?.querySelector('path')?.getAttribute('d') ?? '';
+      // Once where the through line passes, and once where the branch begins or ends.
+      expect(d.split(/[MQ]/).filter((piece) => piece.endsWith(at))).toHaveLength(2);
+    });
+
+    it('draws track shared by several lines once', () => {
+      const line = 'at: "0101 - 0105", terrain: rail';
+      const rails = createStylePack('watercolor', {});
+      const once = renderSvg(graphOf(['at: "0101 - 0105", terrain: road']), rails);
+      const twice = graphOf(['at: "0101 - 0105", terrain: road', line.replace('rail', 'road')]);
+      // Shared hexes are pinned; on a straight line that changes nothing but the path data.
+      expect(countIn(parse(renderSvg(twice, rails)), '[data-layer=routes] path')).toBe(
+        countIn(parse(once), '[data-layer=routes] path')
+      );
+      const starts = layer(render(twice, rails), 'routes')
+        ?.querySelector('path')
+        ?.getAttribute('d')
+        ?.match(/M/g);
+      expect(starts).toHaveLength(1);
+    });
+  });
+
+  describe('bitmap textures', () => {
+    const texture = { href: 'data:image/png;base64,AAAA', scale: 80, opacity: 0.6 };
+    const textured = createStylePack('classic', { terrain: { forest: { texture } } });
+
+    it('defines a tiled image and lays it over the organic outline', () => {
+      const document = render(moscowGraph, textured);
+      const image = document.querySelector('defs pattern image');
+      expect(image?.getAttribute('href')).toBe(texture.href);
+      expect(image?.getAttribute('width')).toBe('80');
+      const pattern = image?.parentElement;
+      expect(pattern?.getAttribute('width')).toBe('80');
+      const overlay = document.querySelector(`[data-layer=terrain] [fill="url(#${pattern?.id})"]`);
+      expect(overlay?.getAttribute('opacity')).toBe('0.6');
+      // The overlay has the very outline of the wash beneath it, so nothing spills over.
+      const wash = document.querySelector('[data-layer=terrain] [fill="#9ab878"]');
+      expect(overlay?.getAttribute('d')).toBe(wash?.getAttribute('d'));
+    });
+
+    it('needs no images by default', () => {
+      for (const id of Object.keys(STYLE_PACKS)) {
+        expect(countIn(render(moscowGraph, id), 'image')).toBe(0);
+      }
+    });
+  });
+
+  describe('viewRect', () => {
+    const viewRect = viewAround('2005', 3 * R);
+    const full = render();
+    const culled = render(moscowGraph, 'classic', { viewRect });
+
+    it('becomes the viewBox', () => {
+      const viewBox = culled.documentElement.getAttribute('viewBox')?.split(' ').map(Number);
+      expect(viewBox?.[0]).toBeCloseTo(viewRect.minX, 1);
+      expect(viewBox?.[1]).toBeCloseTo(viewRect.minY, 1);
+      expect(viewBox?.slice(2).map(Math.round)).toEqual([6 * R, 6 * R]);
+    });
+
+    it('drops most off-screen elements', () => {
+      expect(countIn(culled, '*')).toBeLessThan(countIn(full, '*') / 2);
+      for (const name of ['coords', 'scatter', 'routes', 'edges', 'badges', 'labels']) {
+        const size = (d: Document) => layer(d, name)?.innerHTML.length ?? 0;
+        expect(size(culled)).toBeLessThan(size(full));
+      }
+      expect(textsIn(culled, 'labels')).toContain('Vyazma');
+      expect(textsIn(culled, 'labels')).not.toContain('Moscow');
+    });
+
+    it('keeps what lies within the bleed margin, and no more', () => {
+      const { x, y } = moscowGraph.hexes.find((hex) => hex.label === '2005')?.center ?? {
+        x: 0,
+        y: 0,
+      };
+      const coordsWithEdgeAt = (distance: number) =>
+        textsIn(
+          render(moscowGraph, 'classic', {
+            viewRect: { minX: x + distance, minY: y - 10, maxX: x + distance + 50, maxY: y + 10 },
+          }),
+          'coords'
+        );
+      expect(coordsWithEdgeAt(1.4 * R)).toContain('2005');
+      expect(coordsWithEdgeAt(1.6 * R)).not.toContain('2005');
+    });
+
+    it('never changes what it keeps, so panning is seamless', () => {
+      const markup = (document: Document, name: string) =>
+        [...(layer(document, name)?.children ?? [])].map((child) => child.outerHTML);
+      for (const id of Object.keys(STYLE_PACKS)) {
+        const whole = render(moscowGraph, id);
+        const part = render(moscowGraph, id, { viewRect });
+        for (const name of ['scatter', 'coords', 'settlements', 'badges', 'labels']) {
+          expect(markup(whole, name)).toEqual(expect.arrayContaining(markup(part, name)));
+        }
+      }
+    });
+
+    it('draws nothing but paper far from the map', () => {
+      const nowhere = { minX: 9e4, minY: 9e4, maxX: 9.1e4, maxY: 9.1e4 };
+      const names = layerNames(render(moscowGraph, 'watercolor', { viewRect: nowhere }));
+      expect(names).toEqual(['substrate']);
+    });
+  });
+
+  describe('level of detail', () => {
+    const at = (detail: RenderOptions['detail'], id = 'watercolor') =>
+      render(moscowGraph, id, { detail });
+    const trees = (document: Document) => layer(document, 'scatter')?.childElementCount ?? 0;
+
+    it('reduces an overview to washes, lines and the most important cities', () => {
+      for (const id of Object.keys(STYLE_PACKS)) {
+        const overview = at('overview', id);
+        expect(layerNames(overview)).toEqual(
+          expect.arrayContaining(['terrain', 'edges', 'routes', 'settlements', 'labels'])
+        );
+        for (const omitted of ['coords', 'scatter', 'badges']) {
+          expect(layerNames(overview)).not.toContain(omitted);
+        }
+        expect(countIn(overview, '[data-part=sleepers]')).toBe(0);
+        // Moscow is a major city, Tula a victory city.
+        expect(textsIn(overview, 'labels').sort()).toEqual(['Moscow', 'Tula']);
+      }
+    });
+
+    it('thins the scatter at operational detail, and names every city', () => {
+      const operational = at('operational');
+      const share = trees(operational) / trees(at('tactical'));
+      expect(share).toBeGreaterThan(0.5);
+      expect(share).toBeLessThan(0.7);
+      expect(textsIn(operational, 'coords')).toHaveLength(140);
+      const labels = textsIn(operational, 'labels');
+      expect(labels).toEqual(expect.arrayContaining(['Moscow', 'Tula', 'Orel', 'Ryazan', 'Oka']));
+      expect(labels).not.toContain('Vyazma Defense Line');
+    });
+
+    it('adds sleepers, bank ripples, scalloped woodlines and badges at tactical detail', () => {
+      const tactical = at('tactical');
+      const operational = at('operational');
+      expect(countIn(tactical, '[data-part=sleepers]')).toBe(1);
+      expect(countIn(operational, '[data-part=sleepers]')).toBe(0);
+      expect(layer(tactical, 'badges')?.childElementCount).toBe(35);
+      expect(layer(operational, 'badges')).toBeNull();
+      const riverStrokes = (d: Document) => countIn(d, '[data-layer=edges] path');
+      expect(riverStrokes(at('tactical', 'topographic'))).toBe(
+        riverStrokes(at('operational', 'topographic')) + 4
+      );
+      const woodline = (d: Document) =>
+        layer(d, 'terrain')?.querySelector('path')?.getAttribute('d') ?? '';
+      // Scalloped outlines are drawn point by point, smooth ones as curves.
+      expect(woodline(tactical)).not.toContain('Q');
+      expect(woodline(operational)).toContain('Q');
+    });
+
+    it("derives 'auto' from the size on screen", () => {
+      const auto = (renderedHexPx?: number) =>
+        renderSvg(moscowGraph, 'classic', { detail: 'auto', renderedHexPx });
+      const fixed = (detail: RenderOptions['detail']) =>
+        renderSvg(moscowGraph, 'classic', { detail });
+      expect(auto(8)).toBe(fixed('overview'));
+      expect(auto(24)).toBe(fixed('operational'));
+      expect(auto(60)).toBe(fixed('tactical'));
+      expect(auto()).toBe(fixed('tactical'));
+    });
+  });
+
+  describe('plugins', () => {
+    it('adds the definitions and layers of each plugin, in order', () => {
+      const renderDefs = vi.fn(() => '<linearGradient id="fog"/>');
+      const renderLayer = vi.fn(() => '<rect fill="url(#fog)"/>');
+      const options = { seed: 3 };
+      const style = createStylePack('classic', {
+        plugins: [
+          { id: 'fog', renderDefs, renderLayer },
+          { id: 'note', renderLayer: () => '<text>hi</text>' },
+          { id: 'idle' },
+        ],
+      });
+      const document = render(moscowGraph, style, options);
+      expect(countIn(document, 'defs > #fog')).toBe(1);
+      const last = document.documentElement.lastElementChild;
+      expect(last?.getAttribute('data-plugin')).toBe('note');
+      expect(last?.previousElementSibling?.getAttribute('data-plugin')).toBe('fog');
+      expect(countIn(document, '[data-plugin=idle]')).toBe(0);
+      expect(renderDefs).toHaveBeenCalledWith(moscowGraph, options);
+      expect(renderLayer).toHaveBeenCalledWith(moscowGraph, options);
+    });
+  });
+});

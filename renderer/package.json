@@ -11,14 +11,15 @@
     }
   },
   "dependencies": {
-    "@types/d3": "^7.4.3",
-    "d3": "^7.9.0",
+    "@hexmap/canvas": "*",
     "@hexmap/core": "*"
   },
   "scripts": {
     "test": "vitest run",
     "build": "vite build",
-    "lint": "eslint src --ext .ts",
-    "lint:fix": "eslint src --ext .ts --fix"
+    "demo": "vite --config demo/vite.config.mts",
+    "demo:build": "tsc -p demo && vite build --config demo/vite.config.mts",
+    "lint": "biome check src demo",
+    "lint:fix": "biome check --write src demo"
   }
 }
