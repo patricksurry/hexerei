@@ -23,6 +23,48 @@ describe('Hex Math', () => {
     });
   });
 
+  describe('boundaryDirection', () => {
+    const hex: Hex.Cube = { q: 2, r: -1, s: -1 };
+
+    it('finds the direction of a shared edge from either side', () => {
+      for (let dir = 0; dir < 6; dir++) {
+        const neighbor = Hex.hexNeighbor(hex, dir);
+        const edgeId = Hex.getCanonicalBoundaryId(hex, neighbor, dir);
+        expect(Hex.boundaryDirection(hex, edgeId)).toBe(dir);
+        expect(Hex.boundaryDirection(neighbor, edgeId)).toBe((dir + 3) % 6);
+      }
+    });
+
+    it('finds the direction of a VOID map-edge boundary', () => {
+      const edgeId = Hex.getCanonicalBoundaryId(hex, null, 4);
+      expect(Hex.boundaryDirection(hex, edgeId)).toBe(4);
+    });
+
+    it('returns null when the edge does not border the hex', () => {
+      const a = Hex.hexNeighbor(hex, 0);
+      const edgeId = Hex.getCanonicalBoundaryId(a, Hex.hexNeighbor(a, 0));
+      expect(Hex.boundaryDirection(hex, edgeId)).toBeNull();
+    });
+  });
+
+  describe('edgeCorners', () => {
+    it.each([
+      'flat',
+      'pointy',
+    ] as Hex.HexOrientation[])('returns the clockwise corner pair facing the neighbor (%s)', (top) => {
+      const hex = createHex(0, 0, 0);
+      const corners = Hex.hexCorners({ x: 0, y: 0 }, 1, top);
+      for (let dir = 0; dir < 6; dir++) {
+        const [c1, c2] = Hex.edgeCorners(dir, top);
+        expect(c2).toBe((c1 + 1) % 6);
+        // The edge midpoint is half way to the neighbor's center.
+        const n = Hex.hexToPixel(Hex.hexNeighbor(hex, dir), 1, top);
+        expect((corners[c1].x + corners[c2].x) / 2).toBeCloseTo(n.x / 2);
+        expect((corners[c1].y + corners[c2].y) / 2).toBeCloseTo(n.y / 2);
+      }
+    });
+  });
+
   describe('Label Formatting', () => {
     it('XXYY format with first=[1,1]', () => {
       const hex = createHex(0, 0, 0);
@@ -438,8 +480,8 @@ describe('Hex Math', () => {
       // Manual check:
       // h1 (0,0,0) corner 0 is shared with h2 (dir 0) and h3 (dir 1).
       // Let's just check stability by trying all corners of neighbors.
-      let id2;
-      let id3;
+      let id2: string | undefined;
+      let id3: string | undefined;
       for (let i = 0; i < 6; i++) {
         const id = Hex.getCanonicalVertexId(h2, i);
         if (id.includes(Hex.hexId(h1)) && id.includes(Hex.hexId(h3))) {
@@ -472,8 +514,8 @@ describe('Hex Math', () => {
       expect(parts).toContain(Hex.hexId(n2));
 
       // Verify stability from the other two hexes
-      let id2;
-      let id3;
+      let id2: string | undefined;
+      let id3: string | undefined;
       for (let i = 0; i < 6; i++) {
         const id = Hex.getCanonicalVertexId(n1, i, 'pointy');
         if (id.includes(Hex.hexId(h1)) && id.includes(Hex.hexId(n2))) {

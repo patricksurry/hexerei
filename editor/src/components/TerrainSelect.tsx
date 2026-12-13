@@ -12,7 +12,13 @@ interface TerrainSelectProps {
   onChange: (key: string) => void;
 }
 
-export const TerrainSelect = ({ value, terrainDefs, geometry, orientation, onChange }: TerrainSelectProps) => {
+export const TerrainSelect = ({
+  value,
+  terrainDefs,
+  geometry,
+  orientation,
+  onChange,
+}: TerrainSelectProps) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -47,6 +53,12 @@ export const TerrainSelect = ({ value, terrainDefs, geometry, orientation, onCha
         <ul className="terrain-select-dropdown">
           <li
             className={`terrain-select-option ${!value ? 'selected' : ''}`}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                onChange('');
+                setOpen(false);
+              }
+            }}
             onClick={() => {
               onChange('');
               setOpen(false);
@@ -58,6 +70,12 @@ export const TerrainSelect = ({ value, terrainDefs, geometry, orientation, onCha
             <li
               key={key}
               className={`terrain-select-option ${key === value ? 'selected' : ''}`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  onChange(key);
+                  setOpen(false);
+                }
+              }}
               onClick={() => {
                 onChange(key);
                 setOpen(false);

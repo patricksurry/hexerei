@@ -16,12 +16,11 @@ metadata:
       Features encoded using XXYY numeric coordinates for spec compliance.
 
 layout:
-  hex_top: flat
-  hexes: "0101 - 4301 - 4332 - 0132 fill"
-  stagger: high
+  orientation: flat-up
+  all: "0101 - 4301 - 4332 - 0132 fill"
   label: XXYY
   origin: top-left
-  georef:
+  georeference:
     scale: 55000 # 55km per hex (some editions say 32 miles)
     projection: conic
 

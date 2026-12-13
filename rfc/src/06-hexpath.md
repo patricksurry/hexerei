@@ -15,7 +15,9 @@ steps, and paths in that expression MUST resolve to the same geometry type.
 *   `at: "0101.NE 0105.NE"` is a **Vertex** collection.
 
 Mixed types in a single expression are a validation error. There is no implicit
-conversion between types (e.g., using hex coordinates to select edges).
+conversion between types (e.g., using hex coordinates to select edges). The sole
+exception is an edge atom that terminates a connected hex path (see
+[Edge-Terminated Hex Paths](#edge-terminated-hex-paths) below).
 
 ### Atoms (Coordinates & References)
 
@@ -77,6 +79,33 @@ A HexPath resolves to a **Geometry Collection**: an ordered list of **Segments**
 #### Order Preservation
 
 The resolution process preserves the order of atoms as defined by path segments, minus any atoms removed by `exclude`.
+
+### Edge-Terminated Hex Paths
+
+Roads and railroads often leave the map across a specific border hexside. A
+connected hex path MAY therefore begin and/or end with a single **edge atom**,
+joined by a connector, naming the hexside through which the path enters or exits:
+
+```yaml
+features:
+  - at: "1702/NW - 1702 - 1801 - 1902"   # Explicit form (RECOMMENDED)
+    terrain: railroad
+  - at: "1702/NW - 1902"                 # Short form
+    terrain: railroad
+```
+
+*   The expression's type remains **Hex**. The terminal edge is metadata of its
+    segment and is NOT a member of the resulting collection.
+*   **Explicit form**: if the neighboring path hex borders the edge, the path
+    starts (or ends) at that hex. The edge MAY be named from either side.
+*   **Short form**: otherwise, the path starts (or ends) at the hex named in the
+    edge atom. If that hex is off-map and the hex on the other side of the edge is
+    on-map, the on-map hex is used instead.
+*   A segment needs at least one hex atom: `0101/N - 0103/S` is an **Edge** path.
+*   An edge atom anywhere else in a hex expression (mid-path, unconnected, after
+    `exclude`, or followed by `close`/`fill`) is a validation error.
+*   When `exclude` removes a segment's terminal hex, the associated terminal edge
+    is removed with it.
 
 ### Relative Steps and Direction Validation
 

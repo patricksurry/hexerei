@@ -353,7 +353,7 @@ features:
       type: 'setTerrainType',
       geometry: 'hex',
       key: 'clear',
-      def: expect.objectContaining({ type: 'modifier' }),
+      def: expect.objectContaining({ modifier: true }),
     });
   });
 
@@ -520,144 +520,146 @@ features:
       }
     });
 
-  it('at field renders as a textarea', () => {
-    const model = MapModel.load(MOCK_YAML);
-    const sel: Selection = { type: 'feature', indices: [1] };
-    render(<Inspector selection={sel} model={model} />);
+    it('at field renders as a textarea', () => {
+      const model = MapModel.load(MOCK_YAML);
+      const sel: Selection = { type: 'feature', indices: [1] };
+      render(<Inspector selection={sel} model={model} />);
 
-    // The at field should be a textarea, not an input
-    const textarea = document.querySelector('textarea.inspector-at-textarea');
-    expect(textarea).not.toBeNull();
-    expect((textarea as HTMLTextAreaElement).value).toBe('0201');
-  });
+      // The at field should be a textarea, not an input
+      const textarea = document.querySelector('textarea.inspector-at-textarea');
+      expect(textarea).not.toBeNull();
+      expect((textarea as HTMLTextAreaElement).value).toBe('0201');
+    });
 
-  it('at field textarea dispatches updateFeature on blur', () => {
-    const model = MapModel.load(MOCK_YAML);
-    const sel: Selection = { type: 'feature', indices: [1] };
-    const dispatched: MapCommand[] = [];
-    render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
+    it('at field textarea dispatches updateFeature on blur', () => {
+      const model = MapModel.load(MOCK_YAML);
+      const sel: Selection = { type: 'feature', indices: [1] };
+      const dispatched: MapCommand[] = [];
+      render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
 
-    const textarea = document.querySelector('textarea.inspector-at-textarea') as HTMLTextAreaElement;
-    expect(textarea).not.toBeNull();
-    fireEvent.change(textarea, { target: { value: '0101' } });
-    fireEvent.blur(textarea);
+      const textarea = document.querySelector(
+        'textarea.inspector-at-textarea'
+      ) as HTMLTextAreaElement;
+      expect(textarea).not.toBeNull();
+      fireEvent.change(textarea, { target: { value: '0101' } });
+      fireEvent.blur(textarea);
 
-    expect(dispatched).toHaveLength(1);
-    expect(dispatched[0].type).toBe('updateFeature');
-    if (dispatched[0].type === 'updateFeature') {
-      expect(dispatched[0].changes.at).toBe('0101');
-    }
-  });
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0].type).toBe('updateFeature');
+      if (dispatched[0].type === 'updateFeature') {
+        expect(dispatched[0].changes.at).toBe('0101');
+      }
+    });
 
     it('hex color text input dispatches setTerrainType on blur with valid hex color', () => {
-    const model = MapModel.load(MOCK_YAML);
-    const sel: Selection = { type: 'none' };
-    const dispatched: MapCommand[] = [];
-    render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
+      const model = MapModel.load(MOCK_YAML);
+      const sel: Selection = { type: 'none' };
+      const dispatched: MapCommand[] = [];
+      render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
 
-    // Double-click "clear" to expand edit form
-    fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
+      // Double-click "clear" to expand edit form
+      fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
 
-    // Find the hex color text input (distinguished by inspector-hex-input class)
-    const hexInput = document.querySelector('.inspector-hex-input') as HTMLInputElement;
-    expect(hexInput).not.toBeNull();
+      // Find the hex color text input (distinguished by inspector-hex-input class)
+      const hexInput = document.querySelector('.inspector-hex-input') as HTMLInputElement;
+      expect(hexInput).not.toBeNull();
 
-    fireEvent.change(hexInput, { target: { value: '#ff0000' } });
-    fireEvent.blur(hexInput);
+      fireEvent.change(hexInput, { target: { value: '#ff0000' } });
+      fireEvent.blur(hexInput);
 
-    const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
-    expect(setCmd).toBeDefined();
-    if (setCmd?.type === 'setTerrainType') {
-      expect(setCmd.key).toBe('clear');
-      expect(setCmd.def.style?.color).toBe('#ff0000');
-    }
-  });
+      const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
+      expect(setCmd).toBeDefined();
+      if (setCmd?.type === 'setTerrainType') {
+        expect(setCmd.key).toBe('clear');
+        expect(setCmd.def.style?.color).toBe('#ff0000');
+      }
+    });
 
-  it('hex color text input does not dispatch for invalid color strings', () => {
-    const model = MapModel.load(MOCK_YAML);
-    const sel: Selection = { type: 'none' };
-    const dispatched: MapCommand[] = [];
-    render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
+    it('hex color text input does not dispatch for invalid color strings', () => {
+      const model = MapModel.load(MOCK_YAML);
+      const sel: Selection = { type: 'none' };
+      const dispatched: MapCommand[] = [];
+      render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
 
-    fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
+      fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
 
-    const hexInput = document.querySelector('.inspector-hex-input') as HTMLInputElement;
-    expect(hexInput).not.toBeNull();
+      const hexInput = document.querySelector('.inspector-hex-input') as HTMLInputElement;
+      expect(hexInput).not.toBeNull();
 
-    fireEvent.change(hexInput, { target: { value: 'not-a-color' } });
-    fireEvent.blur(hexInput);
+      fireEvent.change(hexInput, { target: { value: 'not-a-color' } });
+      fireEvent.blur(hexInput);
 
-    expect(dispatched.filter((c) => c.type === 'setTerrainType')).toHaveLength(0);
-  });
+      expect(dispatched.filter((c) => c.type === 'setTerrainType')).toHaveLength(0);
+    });
 
-  it('path checkbox dispatches setTerrainType with path property set', () => {
-    const model = MapModel.load(MOCK_YAML);
-    const sel: Selection = { type: 'none' };
-    const dispatched: MapCommand[] = [];
-    render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
+    it('path checkbox dispatches setTerrainType with path property set', () => {
+      const model = MapModel.load(MOCK_YAML);
+      const sel: Selection = { type: 'none' };
+      const dispatched: MapCommand[] = [];
+      render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
 
-    // Expand "clear" hex terrain
-    fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
+      // Expand "clear" hex terrain
+      fireEvent.doubleClick(screen.getByText('clear').closest('.terrain-grid-cell') as HTMLElement);
 
-    const pathCheckbox = screen.getByLabelText('Path') as HTMLInputElement;
-    expect(pathCheckbox).not.toBeNull();
-    expect(pathCheckbox.checked).toBe(false);
+      const pathCheckbox = screen.getByLabelText('Path') as HTMLInputElement;
+      expect(pathCheckbox).not.toBeNull();
+      expect(pathCheckbox.checked).toBe(false);
 
-    fireEvent.click(pathCheckbox);
+      fireEvent.click(pathCheckbox);
 
-    const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
-    expect(setCmd).toBeDefined();
-    if (setCmd?.type === 'setTerrainType') {
-      expect(setCmd.key).toBe('clear');
-      expect(setCmd.def.properties?.path).toBe(true);
-    }
-  });
+      const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
+      expect(setCmd).toBeDefined();
+      if (setCmd?.type === 'setTerrainType') {
+        expect(setCmd.key).toBe('clear');
+        expect(setCmd.def.path).toBe(true);
+      }
+    });
 
-  it('path checkbox unchecking removes path property', () => {
-    const pathTerrainYaml = `
+    it('path checkbox unchecking removes path property', () => {
+      const pathTerrainYaml = `
 hexmap: "1.0"
 layout:
   orientation: flat-down
   all: "0101 0201"
 terrain:
   hex:
-    road: { style: { color: "#ffcc00" }, properties: { path: true } }
+    road: { style: { color: "#ffcc00" }, path: true }
 features:
   - at: "@all"
     terrain: road
 `;
-    const model = MapModel.load(pathTerrainYaml);
-    const sel: Selection = { type: 'none' };
-    const dispatched: MapCommand[] = [];
-    render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
+      const model = MapModel.load(pathTerrainYaml);
+      const sel: Selection = { type: 'none' };
+      const dispatched: MapCommand[] = [];
+      render(<Inspector selection={sel} model={model} dispatch={(cmd) => dispatched.push(cmd)} />);
 
-    fireEvent.doubleClick(screen.getByText('road').closest('.terrain-grid-cell') as HTMLElement);
+      fireEvent.doubleClick(screen.getByText('road').closest('.terrain-grid-cell') as HTMLElement);
 
-    const pathCheckbox = screen.getByLabelText('Path') as HTMLInputElement;
-    expect(pathCheckbox.checked).toBe(true);
+      const pathCheckbox = screen.getByLabelText('Path') as HTMLInputElement;
+      expect(pathCheckbox.checked).toBe(true);
 
-    fireEvent.click(pathCheckbox);
+      fireEvent.click(pathCheckbox);
 
-    const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
-    expect(setCmd).toBeDefined();
-    if (setCmd?.type === 'setTerrainType') {
-      expect(setCmd.def.properties).toBeUndefined();
-    }
-  });
+      const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
+      expect(setCmd).toBeDefined();
+      if (setCmd?.type === 'setTerrainType') {
+        expect(setCmd.def.path).toBeUndefined();
+      }
+    });
 
-  it('path checkbox is not shown for edge terrain', () => {
-    const model = MapModel.load(MULTI_GEOM_YAML);
-    const sel: Selection = { type: 'none' };
-    render(<Inspector selection={sel} model={model} />);
+    it('path checkbox is not shown for edge terrain', () => {
+      const model = MapModel.load(MULTI_GEOM_YAML);
+      const sel: Selection = { type: 'none' };
+      render(<Inspector selection={sel} model={model} />);
 
-    // Switch to edge tab and expand river
-    fireEvent.click(screen.getByText('edge'));
-    fireEvent.doubleClick(screen.getByText('river').closest('.terrain-grid-cell') as HTMLElement);
+      // Switch to edge tab and expand river
+      fireEvent.click(screen.getByText('edge'));
+      fireEvent.doubleClick(screen.getByText('river').closest('.terrain-grid-cell') as HTMLElement);
 
-    expect(screen.queryByLabelText('Path')).toBeNull();
-  });
+      expect(screen.queryByLabelText('Path')).toBeNull();
+    });
 
-  it('activates paint with geometry when edge terrain grid cell is clicked', () => {
+    it('activates paint with geometry when edge terrain grid cell is clicked', () => {
       const model = MapModel.load(MULTI_GEOM_YAML);
       const sel: Selection = { type: 'none' };
       let paintKey: string | null = null;

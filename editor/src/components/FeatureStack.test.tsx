@@ -3,7 +3,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, test, vi } from 'vitest';
 import { FeatureStack } from './FeatureStack';
 
-const featureBase = { hexIds: [] as string[], edgeIds: [] as string[], vertexIds: [] as string[], geometryType: 'hex' as const, tags: [] as string[] };
+const featureBase = {
+  hexIds: [] as string[],
+  edgeIds: [] as string[],
+  vertexIds: [] as string[],
+  geometryType: 'hex' as const,
+  tags: [] as string[],
+};
 
 describe('FeatureStack', () => {
   it('renders empty list', () => {

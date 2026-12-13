@@ -19,15 +19,20 @@ describe('HexMapLoader - Battle for Moscow', () => {
   it('should include valid corner hexes', () => {
     const allIds = new Set(Array.from(mesh.getAllHexes()).map((h) => h.id));
 
-    // 0101 (Top Left) in Battle for Moscow (Orientation: flat-up, firstCol: 1, firstRow: 1)
-    const tl = Hex.hexId(Hex.offsetToCube(1, 1, 'flat-up'));
-    expect(allIds).toContain(tl);
+    // Battle for Moscow v2.0 uses the printed coordinates: 14x10 grid, hexes 1701-3010 (flat-up)
+    for (const [col, row] of [
+      [17, 1],
+      [30, 1],
+      [30, 10],
+      [17, 10],
+    ]) {
+      expect(allIds).toContain(Hex.hexId(Hex.offsetToCube(col, row, 'flat-up')));
+    }
+    expect(allIds.size).toBe(140);
   });
 
-  it('should exclude phantom hexes', () => {
-    // 0211 is phantom in BfM (even column in 14x11 flat-up)
-    // 0211 => col 2 (even), row 11.
-    const phantom = Hex.hexId(Hex.offsetToCube(2, 11, 'flat-up'));
+  it('should exclude hexes beyond the last row', () => {
+    const phantom = Hex.hexId(Hex.offsetToCube(18, 11, 'flat-up'));
     expect(mesh.getHex(phantom)).toBeUndefined();
   });
 });

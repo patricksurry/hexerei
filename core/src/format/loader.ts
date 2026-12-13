@@ -1,9 +1,9 @@
 import { HexPath } from '../hexpath/hex-path.js';
 import type { Orientation } from '../math/hex-math.js';
-import type { HexMapLayout } from './types.js';
 import * as Hex from '../math/hex-math.js';
 import { HexMesh } from '../mesh/hex-mesh.js';
 import { HexMapDocument } from './document.js';
+import type { HexMapLayout } from './types.js';
 
 // Type guards for parsed YAML data
 interface ParsedCoordinates {

@@ -56,7 +56,8 @@
   gap: 8px;
 }
 
-.inspector-row label {
+.inspector-row label,
+.inspector-row .inspector-label {
   color: var(--text-secondary);
   text-align: left;
   font-size: var(--font-size-sm, 12px);
@@ -303,6 +304,9 @@
   padding: var(--space-sm);
   border-radius: var(--radius-sm);
   cursor: pointer;
+  background: transparent;
+  border: none;
+  font: inherit;
   transition: background 150ms ease;
 }
 
@@ -364,7 +368,9 @@
   font-weight: 500;
   cursor: pointer;
   border: 1px solid var(--border-subtle);
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .inspector-actions .btn-secondary {

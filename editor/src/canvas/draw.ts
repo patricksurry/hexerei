@@ -55,7 +55,6 @@ const DEFAULT_THEME: CanvasTheme = {
 };
 
 interface DrawOptions {
-
   theme?: CanvasTheme;
 }
 

@@ -52,16 +52,24 @@ export const ShortcutsOverlay = ({ onClose }: ShortcutsOverlayProps) => {
   }, [onClose]);
 
   return (
-    <div className="shortcuts-overlay" onClick={onClose}>
+    <div
+      className="shortcuts-overlay"
+      role="document"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
       <div
         className="shortcuts-dialog"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Keyboard Shortcuts"
       >
         <div className="shortcuts-header">
           <h2>Keyboard Shortcuts</h2>
-          <button className="shortcuts-close" onClick={onClose}>
+          <button type="button" className="shortcuts-close" onClick={onClose}>
             &times;
           </button>
         </div>

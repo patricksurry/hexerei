@@ -1,10 +1,11 @@
 import { type Document, type Node, parseDocument, type YAMLSeq } from 'yaml';
-import type {
-  Feature,
-  HexMapLayout,
-  HexMapMetadata,
-  TerrainTypeDef,
-  TerrainVocabulary,
+import {
+  type Feature,
+  type HexMapLayout,
+  type HexMapMetadata,
+  isValidTerrainKey,
+  type TerrainTypeDef,
+  type TerrainVocabulary,
 } from './types.js';
 
 /**
@@ -177,6 +178,9 @@ export class HexMapDocument {
    * Set (add or update) a terrain type definition.
    */
   setTerrainType(geometry: 'hex' | 'edge' | 'vertex', key: string, def: TerrainTypeDef): void {
+    if (!isValidTerrainKey(key)) {
+      throw new Error(`Invalid terrain key "${key}": must match ^[a-z][a-z0-9_]*$ per HexMap RFC`);
+    }
     if (!this.doc.has('terrain')) {
       this.doc.set('terrain', this.doc.createNode({}));
     }

@@ -16,7 +16,7 @@ import {
   zoomAt,
 } from '@hexmap/canvas';
 import { Hex } from '@hexmap/core';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { drawScene } from './draw.js';
 import { resolveCanvasTheme } from './resolve-theme';
 
@@ -80,10 +80,13 @@ export const CanvasHost = forwardRef<CanvasHostRef, CanvasHostProps>(
 
     const [hoverType, setHoverType] = useState<'none' | 'hex' | 'edge' | 'vertex'>('none');
 
-    const scheduleRender = () => {
+    const renderRef = useRef<(() => void) | undefined>(undefined);
+    const scheduleRender = useCallback(() => {
       cancelAnimationFrame(pendingFrame.current);
-      pendingFrame.current = requestAnimationFrame(render);
-    };
+      pendingFrame.current = requestAnimationFrame(() => {
+        renderRef.current?.();
+      });
+    }, []);
 
     const render = () => {
       const canvas = canvasRef.current;
@@ -146,6 +149,7 @@ export const CanvasHost = forwardRef<CanvasHostRef, CanvasHostProps>(
       });
       drawScene(ctx, scene, { theme });
     };
+    renderRef.current = render;
 
     const fitExtent = () => {
       if (!(model && containerRef.current)) return;
@@ -190,9 +194,9 @@ export const CanvasHost = forwardRef<CanvasHostRef, CanvasHostProps>(
     // Fit viewport when the map identity changes (new/open), not on every render.
     // model.mesh is the stable identity — it changes only when a new map is loaded.
     const meshId = model?.mesh;
+    // biome-ignore lint/correctness/useExhaustiveDependencies: fitExtent only runs when map identity changes
     useEffect(() => {
       fitExtent();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [meshId]);
 
     useEffect(() => {
@@ -291,20 +295,27 @@ export const CanvasHost = forwardRef<CanvasHostRef, CanvasHostProps>(
       dragStart.current = null;
     };
 
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const rect = canvasRef.current?.getBoundingClientRect();
-      if (!rect) return;
+    const onZoomChangeRef = useRef(onZoomChange);
+    onZoomChangeRef.current = onZoomChange;
+    const handleWheel = useCallback(
+      (e: WheelEvent) => {
+        e.preventDefault();
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (!rect) return;
 
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
 
-      const factor = ZOOM_SENSITIVITY ** e.deltaY;
-      viewportRef.current = zoomAt(viewportRef.current, { x, y }, factor);
-      if (onZoomChange)
-        onZoomChange(Math.round((viewportRef.current.zoom / fitZoomRef.current) * 100));
-      scheduleRender();
-    };
+        const factor = ZOOM_SENSITIVITY ** e.deltaY;
+        viewportRef.current = zoomAt(viewportRef.current, { x, y }, factor);
+        if (onZoomChangeRef.current)
+          onZoomChangeRef.current(
+            Math.round((viewportRef.current.zoom / fitZoomRef.current) * 100)
+          );
+        scheduleRender();
+      },
+      [scheduleRender]
+    );
 
     useEffect(() => {
       const canvas = canvasRef.current;

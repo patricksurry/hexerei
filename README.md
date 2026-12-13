@@ -8,11 +8,13 @@ The **hexerei** project provides a standard interchange format and a suite of to
 
 - **[rfc](./rfc/)**: A language-neutral, human-readable specification for representing hex map data (terrain, geometry, features). It uses JSON/YAML for interchange.
 - **[core](./core/)**: The central logic library. It implements the mathematical and topological heavy lifting (coordinate conversions, adjacency) and includes the **HexPath** DSL resolution engine.
-- **[importer](./importer/)**: A Python-based computer vision pipeline that detects hex grids in images of physical maps and generates HexMap files.
+- **[importer](./experiments/importer/)**: Archived Python-based computer vision pipeline that detects hex grids in images of physical maps and generates HexMap files (archived in `experiments/importer/`).
 - **[renderer](./renderer/)**: A flexible rendering engine for converting HexMap data into visual representations (SVG).
 - **[editor](./editor/)**: A visual tool for authoring and refining HexMap files.
 
 ## Roadmap & Architecture
+
+For current development priorities, architectural direction, and milestone tracking, see **[ROADMAP.md](./docs/ROADMAP.md)**.
 
 The project is structured as an NPM Workspace, unifying the TypeScript components under a single build and test pipeline.
 
@@ -48,17 +50,18 @@ This is an NPM workspace monorepo with the following packages:
   - Feature inspector and editing
   - Command history with undo/redo (Cmd+Z/Cmd+Shift+Z)
   - Built with Vite + React
-- **`/renderer`**: SVG rendering engine (`@hexmap/renderer`)
+- **`/renderer`**: SVG rendering engine (`@hexmap/renderer`); try it with `npm run demo -w renderer`
   - Converts HexMap documents to visual representations
-  - D3-based rendering pipeline
+  - Dependency-free pipeline: topology graph → organic geometry → SVG style packs (in progress)
 - **`/rfc`**: Format specification
   - JSON Schema definitions
   - Documentation and examples
   - HexPath DSL reference
-- **`/importer`**: Grid detection pipeline (Python)
+- **`/experiments/importer`**: Archived grid detection pipeline (Python)
   - Computer vision for extracting hex grids from scanned maps
 - **`/maps`**: Sample maps and test data
 - **`/docs`**: Design documents and implementation plans
+  - [ROADMAP.md](./docs/ROADMAP.md): High-level project status and roadmap
 
 ## Test Infrastructure
 
@@ -146,13 +149,13 @@ dist/
 
 ### Linting & Formatting
 
-The project uses **ESLint** (Airbnb config) + **Prettier** for code quality:
+The project uses **Biome** alongside `jscpd`, `dependency-cruiser`, and `ls-lint` for code quality and hygiene:
 
 ```bash
 # Lint all packages
 npm run lint
 
-# Auto-fix issues
+# Auto-fix linting issues
 npm run lint:fix
 
 # Format code
@@ -160,6 +163,12 @@ npm run format
 
 # Check formatting
 npm run format:check
+
+# Run full hygiene suite
+npm run hygiene
+
+# Auto-fix hygiene issues
+npm run hygiene:fix
 ```
 
 ### Type Checking

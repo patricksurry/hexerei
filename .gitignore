@@ -57,6 +57,10 @@ bugs/
 importer/output/
 importer/diagnostics/
 importer/tiles/
+experiments/importer/output/
+experiments/importer/diagnostics/
+experiments/importer/tiles/
+experiments/importer/.claude/
 maps/images/
 .worktrees/
 .superpowers/

@@ -1,10 +1,23 @@
 import * as Hex from '../math/hex-math.js';
 import type { MeshMap } from '../mesh/types.js';
-import type { GeometryType, HexPathResult } from './types.js';
+import type { GeometryType, HexPathResult, SegmentExits } from './types.js';
 
 enum ParseMode {
   ADD = 'include',
   SUB = 'exclude',
+}
+
+/** A resolved absolute atom, with the hex its label names (either side, for an edge). */
+interface ResolvedAtom {
+  id: string;
+  type: GeometryType;
+  hex: Hex.Cube;
+}
+
+/** A segment under construction, paired with the hexsides it enters/leaves by. */
+interface SegmentWithExits {
+  ids: string[];
+  exits: SegmentExits;
 }
 
 interface Cursor {
@@ -14,6 +27,7 @@ interface Cursor {
   mode: ParseMode;
   floatingSteps: { dir: number; count: number }[];
   currentSegment: string[];
+  currentExits: SegmentExits;
   pendingConnector: 'none' | 'standard' | 'flipped';
 }
 
@@ -80,9 +94,10 @@ export class HexPath {
    * === HexPath Mutation Pattern ===
    *
    * All code that builds or modifies HexPath strings MUST use:
-   *   1. resolve(string) -> HexPathResult { items, segments, type }
-   *   2. Modify the segments array (append, remove, reorder)
-   *   3. serialize(segments, type) -> canonical string
+   *   1. resolve(string) -> HexPathResult { items, segments, type, segmentExits? }
+   *   2. Modify the segments array (append, remove, reorder), keeping
+   *      segmentExits index-aligned with it
+   *   3. serialize(segments, type, segmentExits) -> canonical string
    *
    * NEVER build HexPath strings via string concatenation or regex.
    */
@@ -118,7 +133,7 @@ export class HexPath {
 
     const items = new Set<string>();
     const pathOrder: string[] = [];
-    const segments: string[][] = [];
+    const segments: SegmentWithExits[] = [];
     const cursor: Cursor = {
       lastHex: null,
       segmentStart: null,
@@ -126,6 +141,7 @@ export class HexPath {
       mode: ParseMode.ADD,
       floatingSteps: [],
       currentSegment: [],
+      currentExits: {},
       pendingConnector: 'none',
     };
 
@@ -133,31 +149,16 @@ export class HexPath {
 
     /** Remove all occurrences of an id from pathOrder */
     const removeFromPathOrder = (id: string) => {
-      let idx;
-      while ((idx = pathOrder.indexOf(id)) !== -1) {
+      let idx = pathOrder.indexOf(id);
+      while (idx !== -1) {
         pathOrder.splice(idx, 1);
+        idx = pathOrder.indexOf(id);
       }
     };
 
     /** Remove excluded IDs from existing segments, splitting as needed */
     const splitSegmentsOnExclude = (excludedIds: Set<string>) => {
-      const newSegments: string[][] = [];
-      for (const seg of segments) {
-        let current: string[] = [];
-        for (const id of seg) {
-          if (excludedIds.has(id)) {
-            if (current.length > 0) {
-              newSegments.push(current);
-              current = [];
-            }
-          } else {
-            current.push(id);
-          }
-        }
-        if (current.length > 0) {
-          newSegments.push(current);
-        }
-      }
+      const newSegments = segments.flatMap((seg) => this.splitSegment(seg, excludedIds));
       segments.length = 0;
       segments.push(...newSegments);
     };
@@ -183,11 +184,22 @@ export class HexPath {
     /** Flush the current segment to the segments array */
     const flushSegment = () => {
       if (cursor.currentSegment.length > 0) {
-        segments.push([...cursor.currentSegment]);
+        segments.push({ ids: [...cursor.currentSegment], exits: cursor.currentExits });
+      }
+      cursor.currentExits = {};
+    };
+
+    /** A trailing edge atom ends its segment: nothing may connect to it. */
+    const assertNotExited = (token: string) => {
+      if (cursor.currentExits.endEdge !== undefined) {
+        throw new Error(
+          `Inconsistent geometry type: '${token}' follows an edge atom, which is only allowed at the start or end of a hex path`
+        );
       }
     };
 
     const handleCloseOrFill = (flip: boolean, doFill: boolean) => {
+      assertNotExited(doFill ? 'fill' : 'close');
       if (cursor.segmentStart && cursor.lastHex) {
         const pathBack = this.resolveShortestPath(cursor.lastHex, cursor.segmentStart, flip);
         const ids = pathBack.slice(1).map((c) => this.formatId(c));
@@ -196,7 +208,9 @@ export class HexPath {
         if (doFill) {
           const interior = this.fill(cursor.currentSegment);
           if (cursor.mode === ParseMode.ADD) {
-            interior.forEach((id) => items.add(id));
+            interior.forEach((id) => {
+              items.add(id);
+            });
           } else {
             interior.forEach((id) => {
               items.delete(id);
@@ -212,7 +226,7 @@ export class HexPath {
       cursor.pendingConnector = 'none';
     };
 
-    for (const token of tokens) {
+    for (const [tokenIndex, token] of tokens.entries()) {
       if (token === 'include') {
         flushSegment();
         cursor.mode = ParseMode.ADD;
@@ -239,6 +253,7 @@ export class HexPath {
         if (cursor.lastHex === null && cursor.floatingSteps.length === 0) {
           throw new Error(`Connector '${token}' has no left-hand operand`);
         }
+        assertNotExited(token);
         cursor.pendingConnector = token === '-' ? 'standard' : 'flipped';
         continue;
       }
@@ -296,6 +311,32 @@ export class HexPath {
       const resolved = this.resolveAtom(token);
       if (resolved) {
         const { id, type } = resolved;
+
+        if (this.isTrailingExit(cursor, type)) {
+          const { lastHex } = cursor;
+          const terminal = this.exitHex(resolved, lastHex);
+          const flip = cursor.pendingConnector === 'flipped';
+          const route = this.resolveShortestPath(lastHex, terminal, flip);
+          applyIds(route.slice(1).map((c) => this.formatId(c)));
+          cursor.lastHex = terminal;
+          cursor.currentExits.endEdge = id;
+          cursor.pendingConnector = 'none';
+          continue;
+        }
+
+        const nextHex = this.leadingExitTarget(cursor, type, tokens, tokenIndex);
+        if (nextHex) {
+          const start = this.exitHex(resolved, nextHex);
+          flushSegment();
+          cursor.type = 'hex';
+          cursor.currentExits = { startEdge: id };
+          cursor.segmentStart = start;
+          cursor.lastHex = start;
+          cursor.currentSegment = [];
+          applyIds([this.formatId(start)]);
+          continue;
+        }
+
         if (cursor.type === null) cursor.type = type;
         else if (cursor.type !== type)
           throw new Error(`Inconsistent geometry type: expected ${cursor.type}, got ${type}`);
@@ -350,12 +391,91 @@ export class HexPath {
     // Flush final segment
     flushSegment();
 
+    const hasExits = segments.some(
+      ({ exits }) => exits.startEdge !== undefined || exits.endEdge !== undefined
+    );
     return {
       type: cursor.type || 'hex',
       items: Array.from(items),
       path: pathOrder,
-      segments,
+      segments: segments.map(({ ids }) => ids),
+      ...(hasExits && { segmentExits: segments.map(({ exits }) => exits) }),
     };
+  }
+
+  /** True when an atom of `type` ends the connected hex path under the cursor with an edge. */
+  private isTrailingExit(
+    cursor: Cursor,
+    type: GeometryType
+  ): cursor is Cursor & { lastHex: Hex.Cube } {
+    return (
+      type === 'edge' &&
+      cursor.type === 'hex' &&
+      cursor.mode === ParseMode.ADD &&
+      cursor.lastHex !== null &&
+      cursor.pendingConnector !== 'none'
+    );
+  }
+
+  /**
+   * If the edge atom at `index` begins a hex path (i.e. it is connected to a
+   * following hex atom), returns that next hex; otherwise null.
+   */
+  private leadingExitTarget(
+    cursor: Cursor,
+    type: GeometryType,
+    tokens: string[],
+    index: number
+  ): Hex.Cube | null {
+    const startsHexSegment =
+      type === 'edge' &&
+      cursor.type !== 'edge' &&
+      cursor.mode === ParseMode.ADD &&
+      cursor.pendingConnector === 'none' &&
+      cursor.floatingSteps.length === 0;
+    if (!startsHexSegment) return null;
+
+    const connector = tokens[index + 1];
+    const nextToken = tokens[index + 2];
+    if ((connector !== '-' && connector !== '~') || nextToken === undefined) return null;
+    const next = this.resolveAtom(nextToken);
+    return next?.type === 'hex' ? next.hex : null;
+  }
+
+  /**
+   * Chooses the hex on which an edge-terminated path starts/ends.
+   *
+   * - Explicit form: the adjacent path hex already borders the edge, so use it.
+   * - Short form: use the hex named by the edge atom, unless that is off-map
+   *   and the hex on the other side of the edge is on-map.
+   */
+  private exitHex(edge: ResolvedAtom, pathHex: Hex.Cube): Hex.Cube {
+    if (Hex.boundaryDirection(pathHex, edge.id) !== null) return pathHex;
+    if (this.mesh.getHex(this.formatId(edge.hex))) return edge.hex;
+    const { hexA, hexB } = Hex.parseBoundaryId(edge.id);
+    const onMap = [hexA, hexB].find((c) => c !== null && this.mesh.getHex(this.formatId(c)));
+    return onMap ?? edge.hex;
+  }
+
+  /** Splits a segment around excluded IDs; exits survive only with their terminal hex. */
+  private splitSegment(segment: SegmentWithExits, excludedIds: Set<string>): SegmentWithExits[] {
+    const { ids, exits } = segment;
+    const pieces: SegmentWithExits[] = [];
+    let current: SegmentWithExits | null = null;
+    ids.forEach((id, i) => {
+      if (excludedIds.has(id)) {
+        current = null;
+        return;
+      }
+      if (!current) {
+        current = { ids: [], exits: {} };
+        pieces.push(current);
+      }
+      current.ids.push(id);
+      if (i === 0 && exits.startEdge) current.exits.startEdge = exits.startEdge;
+      if (i === ids.length - 1 && exits.endEdge) current.exits.endEdge = exits.endEdge;
+    });
+    return pieces;
   }
 
   /**
@@ -375,19 +495,9 @@ export class HexPath {
     }
 
     if (type === 'edge') {
-      const parsed = Hex.parseBoundaryId(id);
-      const label = Hex.formatHexLabel(parsed.hexA, labelFormat, orientation, firstCol, firstRow);
-      if (parsed.hexB === null && parsed.direction !== undefined) {
-        return `${label}/${Hex.directionName(parsed.direction, top).toUpperCase()}`;
-      }
-      if (parsed.hexB) {
-        for (let d = 0; d < 6; d++) {
-          if (Hex.hexId(Hex.hexNeighbor(parsed.hexA, d)) === Hex.hexId(parsed.hexB)) {
-            return `${label}/${Hex.directionName(d, top).toUpperCase()}`;
-          }
-        }
-      }
-      return label;
+      const { hexA, direction } = Hex.parseBoundaryId(id);
+      const dir = direction ?? Hex.boundaryDirection(hexA, id);
+      return dir === null ? this.idToAtom(Hex.hexId(hexA), 'hex') : this.formatEdgeAtom(hexA, dir);
     }
 
     if (type === 'vertex') {
@@ -414,19 +524,55 @@ export class HexPath {
    * Within a segment, consecutive IDs are joined with ` - ` (connected path).
    * Segments are separated with `, ` (disconnected).
    * Singleton segments are rendered as bare atoms.
+   * Empty segments are skipped.
+   *
+   * Pass the `segmentExits` from resolve() to preserve edge-terminated hex
+   * paths. They are written in the explicit form (`0101/N - 0101 - ...`). An
+   * exit that a mutation has invalidated — its edge no longer leads off the
+   * segment's terminal hex — is dropped.
    *
    * Design pattern: all HexPath mutations MUST go through
    *   resolve(string) -> modify segments -> serialize(segments)
    * Never build HexPath strings via concatenation.
    */
-  serialize(segments: string[][], type: GeometryType): string {
-    if (segments.length === 0) return '';
+  serialize(segments: string[][], type: GeometryType, segmentExits?: SegmentExits[]): string {
+    return segments
+      .map((segment, i) => {
+        const { startEdge, endEdge } = segmentExits?.[i] ?? {};
+        const atoms = segment.map((id) => this.idToAtom(id, type));
+        const start = this.exitAtom(startEdge, segment[0], segment[1]);
+        const end = this.exitAtom(
+          endEdge,
+          segment[segment.length - 1],
+          segment[segment.length - 2]
+        );
+        if (start) atoms.unshift(start);
+        if (end) atoms.push(end);
+        return atoms;
+      })
+      .filter((atoms) => atoms.length > 0)
+      .map((atoms) => atoms.join(' - '))
+      .join(', ');
+  }
 
-    const serializedSegments = segments.map((segment) => {
-      return segment.map((id) => this.idToAtom(id, type)).join(' - ');
-    });
+  /**
+   * Edge atom for a segment exit, named from the segment's terminal hex.
+   * Returns null if the edge doesn't border that hex, or is the hexside shared
+   * with the adjacent path hex (so it no longer leads off the end).
+   */
+  private exitAtom(edgeId?: string, terminalId?: string, adjacentId?: string): string | null {
+    if (edgeId === undefined || terminalId === undefined) return null;
+    const terminal = Hex.hexFromId(terminalId);
+    const direction = Hex.boundaryDirection(terminal, edgeId);
+    if (direction === null) return null;
+    if (this.formatId(Hex.hexNeighbor(terminal, direction)) === adjacentId) return null;
+    return this.formatEdgeAtom(terminal, direction);
+  }
 
-    return serializedSegments.join(', ');
+  private formatEdgeAtom(hex: Hex.Cube, direction: number): string {
+    const top = Hex.orientationTop(this.options.orientation);
+    const label = this.idToAtom(this.formatId(hex), 'hex');
+    return `${label}/${Hex.directionName(direction, top).toUpperCase()}`;
   }
 
   /** Purely syntactic check — does NOT call resolveAtom */
@@ -472,12 +618,12 @@ export class HexPath {
     return tokens;
   }
 
-  private resolveAtom(token: string): { id: string; type: GeometryType } | null {
+  private resolveAtom(token: string): ResolvedAtom | null {
     if (token.startsWith("'") && token.endsWith("'")) token = token.slice(1, -1);
 
     // Canonical Hex ID
     if (/^-?\d+,-?\d+,-?\d+$/.test(token)) {
-      return { id: token, type: 'hex' };
+      return { id: token, type: 'hex', hex: Hex.hexFromId(token) };
     }
 
     // Alpha1 notation (e.g. A1, B10)
@@ -491,33 +637,7 @@ export class HexPath {
       }
       // Use raw col/row directly - offsetToCube handles stagger parity correctly for Alpha1
       const cube = Hex.offsetToCube(col, row, this.options.orientation);
-      const hexId = Hex.hexId(cube);
-
-      const suffix = alphaMatch[3];
-      const separator = token.includes('/')
-        ? '/'
-        : token.includes('.')
-          ? '.'
-          : token.includes('@')
-            ? '@'
-            : '';
-
-      if (separator === '/') {
-        if (!suffix) return null;
-        return { id: this.resolveEdge(hexId, suffix), type: 'edge' };
-      }
-      if (separator === '.') {
-        if (!suffix) return null;
-        return { id: this.resolveVertex(hexId, suffix), type: 'vertex' };
-      }
-      if (separator === '@') {
-        const hour = parseInt(suffix, 10);
-        const type = this.inferType(token);
-        if (type === 'edge') return { id: this.resolveEdge(hexId, hour.toString()), type: 'edge' };
-        if (type === 'vertex')
-          return { id: this.resolveVertex(hexId, hour.toString()), type: 'vertex' };
-      }
-      return { id: hexId, type: 'hex' };
+      return this.resolveSuffix(cube, token, alphaMatch[3]);
     }
 
     // CCRR notation (e.g. 0101)
@@ -525,8 +645,8 @@ export class HexPath {
     if (numericMatch) {
       const coords = numericMatch[1];
       const format = this.options.labelFormat;
-      let col;
-      let row;
+      let col: number;
+      let row: number;
       if (format === 'RRCC') {
         row = parseInt(coords.substring(0, 2), 10);
         col = parseInt(coords.substring(2, 4), 10);
@@ -536,36 +656,24 @@ export class HexPath {
       }
       // Use raw col/row directly - offsetToCube handles stagger parity
       const cube = Hex.offsetToCube(col, row, this.options.orientation);
-      const hexId = Hex.hexId(cube);
-
-      const suffix = numericMatch[2];
-      const separator = token.includes('/')
-        ? '/'
-        : token.includes('.')
-          ? '.'
-          : token.includes('@')
-            ? '@'
-            : '';
-
-      if (separator === '/') {
-        if (!suffix) return null;
-        return { id: this.resolveEdge(hexId, suffix), type: 'edge' };
-      }
-      if (separator === '.') {
-        if (!suffix) return null;
-        return { id: this.resolveVertex(hexId, suffix), type: 'vertex' };
-      }
-      if (separator === '@') {
-        const hour = parseInt(suffix, 10);
-        const type = this.inferType(token);
-        if (type === 'edge') return { id: this.resolveEdge(hexId, hour.toString()), type: 'edge' };
-        if (type === 'vertex')
-          return { id: this.resolveVertex(hexId, hour.toString()), type: 'vertex' };
-      }
-      return { id: hexId, type: 'hex' };
+      return this.resolveSuffix(cube, token, numericMatch[2]);
     }
 
     return null;
+  }
+
+  /** Applies an atom's edge/vertex suffix (`/N`, `.2`, `@12`), if any, to its labelled hex. */
+  private resolveSuffix(hex: Hex.Cube, token: string, suffix?: string): ResolvedAtom | null {
+    const hexId = Hex.hexId(hex);
+    const type = this.inferType(token);
+    if (type === 'hex') return { id: hexId, type, hex };
+    if (!suffix) return null;
+
+    const isHour = !(token.includes('/') || token.includes('.'));
+    const direction = isHour ? parseInt(suffix, 10).toString() : suffix;
+    const id =
+      type === 'edge' ? this.resolveEdge(hexId, direction) : this.resolveVertex(hexId, direction);
+    return { id, type, hex };
   }
 
   private resolveEdge(hexId: string, dirOrHour: string): string {
@@ -626,13 +734,13 @@ export class HexPath {
   private resolveEdgeShortestPath(startId: string, endId: string, flip: boolean = false): string[] {
     if (startId === endId) return [startId];
 
-    const MAX_VISITED = 1000;
+    const MaxVisited = 1000;
     const visited = new Set<string>([startId]);
     const queue: string[][] = [[startId]];
     const foundPaths: string[][] = [];
     let foundDepth = -1;
 
-    while (queue.length > 0 && visited.size < MAX_VISITED) {
+    while (queue.length > 0 && visited.size < MaxVisited) {
       const path = queue.shift()!;
 
       // If we already found paths at a certain depth, don't go deeper

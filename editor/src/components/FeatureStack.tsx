@@ -45,6 +45,7 @@ export const FeatureStack = ({
           'FEATURE STACK'
         )}
         <button
+          type="button"
           className="btn-icon"
           aria-label="Add feature"
           title="Add empty feature"
@@ -62,9 +63,16 @@ export const FeatureStack = ({
           return (
             <li
               key={feature.index}
-              aria-selected={isSelected}
               data-base={feature.isBase}
               className={`feature-item ${isSelected ? 'selected' : ''}`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  onSelect?.(
+                    [feature.index],
+                    e.shiftKey ? 'shift' : e.metaKey || e.ctrlKey ? 'cmd' : 'none'
+                  );
+                }
+              }}
               onClick={(e) =>
                 onSelect?.(
                   [feature.index],

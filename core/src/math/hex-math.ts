@@ -405,14 +405,38 @@ export function vertexPoint(
   return corners[corner % 6];
 }
 
+/**
+ * Corner indices (as used by `hexCorners` and `getCanonicalVertexId`) of the
+ * edge facing `direction`, in the same winding order as `hexCorners`.
+ */
+export function edgeCorners(direction: number, orientation: HexOrientation): [number, number] {
+  const corner1 = orientation === 'flat' ? (direction + 5) % 6 : (direction + 4) % 6;
+  return [corner1, (corner1 + 1) % 6];
+}
+
+/**
+ * Direction index (0-5) in which the boundary `boundaryId` lies as seen from
+ * `hex`, or null when the boundary is not one of the hex's six edges.
+ */
+export function boundaryDirection(hex: Cube, boundaryId: string): number | null {
+  for (let dir = 0; dir < 6; dir++) {
+    if (
+      getCanonicalBoundaryId(hex, hexNeighbor(hex, dir)) === boundaryId ||
+      getCanonicalBoundaryId(hex, null, dir) === boundaryId
+    ) {
+      return dir;
+    }
+  }
+  return null;
+}
+
 export function edgeEndpoints(
   hex: Cube,
   direction: number,
   size: number,
   orientation: HexOrientation
 ): [Point, Point] {
-  const corner1 = orientation === 'flat' ? (direction + 5) % 6 : (direction + 4) % 6;
-  const corner2 = (corner1 + 1) % 6;
+  const [corner1, corner2] = edgeCorners(direction, orientation);
   return [
     vertexPoint(hex, corner1, size, orientation),
     vertexPoint(hex, corner2, size, orientation),

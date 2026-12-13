@@ -39,7 +39,8 @@
   gap: 16px;
 }
 
-.dialog-row label {
+.dialog-row label,
+.dialog-row .dialog-label {
   display: flex;
   flex-direction: column;
   flex: 1;

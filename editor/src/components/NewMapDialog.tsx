@@ -106,10 +106,10 @@ export const NewMapDialog: React.FC<NewMapDialogProps> = ({ onCreateMap, onCance
       yaml += `    clear: { style: { color: "#f5f0e8" } }\n`;
     }
 
-    // Path terrain goes under terrain.hex with path: true property
+    // Path terrain goes under terrain.hex with path: true
     if (selectedPalette.pathTerrain?.length) {
       for (const t of selectedPalette.pathTerrain) {
-        yaml += `    ${t}: { style: { color: "${TERRAIN_COLORS[t] || '#cccccc'}" }, properties: { path: true } }\n`;
+        yaml += `    ${t}: { style: { color: "${TERRAIN_COLORS[t] || '#cccccc'}" }, path: true }\n`;
       }
     }
 
@@ -180,20 +180,20 @@ export const NewMapDialog: React.FC<NewMapDialogProps> = ({ onCreateMap, onCance
           </div>
 
           <div className="dialog-row">
-            <label>
+            <div className="dialog-label">
               Orientation:
               <OrientationPicker
                 value={orientation as any}
                 onChange={(val) => setOrientation(val)}
               />
-            </label>
+            </div>
           </div>
 
           <div className="dialog-row">
-            <label>
+            <div className="dialog-label">
               Origin:
               <OriginPicker value={origin as any} onChange={(val) => setOrigin(val)} />
-            </label>
+            </div>
           </div>
 
           <div className="dialog-row">
@@ -262,10 +262,15 @@ export const NewMapDialog: React.FC<NewMapDialogProps> = ({ onCreateMap, onCance
         </div>
 
         <div className="dialog-actions">
-          <button className="btn-secondary" onClick={onCancel}>
+          <button type="button" className="btn-secondary" onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn-primary" onClick={handleCreate} disabled={!title.trim()}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleCreate}
+            disabled={!title.trim()}
+          >
             Create
           </button>
         </div>

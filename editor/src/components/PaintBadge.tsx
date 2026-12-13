@@ -10,7 +10,12 @@ export const PaintBadge = ({ terrainKey, terrainColor, onExit }: PaintBadgeProps
   <div className="paint-badge">
     <div className="paint-badge-chip" style={{ backgroundColor: terrainColor }} />
     <span className="paint-badge-label">PAINT: {terrainKey}</span>
-    <button className="paint-badge-exit" aria-label="Exit paint mode" onClick={onExit}>
+    <button
+      type="button"
+      className="paint-badge-exit"
+      aria-label="Exit paint mode"
+      onClick={onExit}
+    >
       ×
     </button>
   </div>

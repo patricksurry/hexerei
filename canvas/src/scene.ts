@@ -144,7 +144,7 @@ function buildHexagons(
       hexId: area.id,
       corners: worldCorners.map((p) => worldToScreen(p, viewport)),
       center: screenCenter,
-      fill: terrainDef?.properties?.path ? 'none' : model.terrainColor('hex', area.terrain),
+      fill: terrainDef?.path ? 'none' : model.terrainColor('hex', area.terrain),
       label: Hex.formatHexLabel(
         cube,
         model.grid.labelFormat,
@@ -280,7 +280,7 @@ function buildPathTerrain(
   for (const feature of model.features) {
     if (feature.geometryType !== 'hex' || !feature.terrain) continue;
     const def = model.terrainDefs('hex').get(feature.terrain);
-    if (!def?.properties?.path) continue;
+    if (!def?.path) continue;
 
     const color = model.terrainColor('hex', feature.terrain);
     const segments = feature.segments ?? [feature.hexIds];

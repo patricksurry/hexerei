@@ -5,6 +5,7 @@ import {
   type HexMapMetadata,
   type HexMesh,
   HexPath,
+  type SegmentExits,
 } from '@hexmap/core';
 import type { FeatureItem } from './types.js';
 
@@ -21,7 +22,8 @@ export interface TerrainDef {
   key: string;
   name: string;
   color: string;
-  type?: 'base' | 'modifier';
+  modifier?: boolean;
+  path?: boolean;
   onesided?: boolean;
   properties?: Record<string, unknown>;
 }
@@ -88,11 +90,13 @@ export class MapModel {
       const defs = new Map<string, TerrainDef>();
       const section = terrainVocab[geom] ?? {};
       for (const [key, def] of Object.entries(section)) {
+        const isPath = def.path ?? (def.properties?.path === true ? true : undefined);
         defs.set(key, {
           key,
           name: def.name ?? key,
           color: def.style?.color ?? '#888888',
-          type: def.type,
+          modifier: def.modifier,
+          path: isPath,
           onesided: def.onesided,
           properties: def.properties,
         });
@@ -127,6 +131,7 @@ export class MapModel {
     let edgeIds: string[] = [];
     let vertexIds: string[] = [];
     let segments: string[][] | undefined;
+    let segmentExits: SegmentExits[] | undefined;
     let geometryType: 'hex' | 'edge' | 'vertex' = 'hex';
 
     if (f.at) {
@@ -134,6 +139,7 @@ export class MapModel {
         const result = meshHexPath.resolve(f.at);
         geometryType = result.type;
         segments = result.segments;
+        segmentExits = result.segmentExits;
         if (result.type === 'hex') {
           hexIds = result.items;
         } else if (result.type === 'edge') {
@@ -159,6 +165,7 @@ export class MapModel {
       edgeIds,
       vertexIds,
       segments,
+      segmentExits,
       elevation: f.elevation,
       properties: f.properties,
       side: f.side,

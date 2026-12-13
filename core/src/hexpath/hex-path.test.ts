@@ -38,7 +38,213 @@ describe('HexPath RFC Compliance', () => {
     });
 
     it('should throw error on mixed types', () => {
-      expect(() => hexPath.resolve('0101 - 0101/N')).toThrow(/Inconsistent geometry type/);
+      // Note: '0101 - 0101/N' is valid — see 'edge-terminated hex paths'.
+      expect(() => hexPath.resolve('0101 0101/N')).toThrow(/Inconsistent geometry type/);
+      expect(() => hexPath.resolve('0101 - 0101.N')).toThrow(/Inconsistent geometry type/);
+    });
+  });
+
+  describe('edge-terminated hex paths', () => {
+    /** Hex ID for an offset coordinate on the shared flat-down mesh. */
+    const hex = (col: number, row: number) => Hex.hexId(Hex.offsetToCube(col, row, 'flat-down'));
+    /** Canonical edge ID, resolved through the pure-edge code path. */
+    const edge = (atom: string) => hexPath.resolve(atom).items[0];
+
+    describe('explicit form', () => {
+      it('records a leading edge atom as startEdge', () => {
+        const result = hexPath.resolve('0101/NW - 0101 - 0103');
+        expect(result.type).toBe('hex');
+        expect(result.items).toEqual([hex(1, 1), hex(1, 2), hex(1, 3)]);
+        expect(result.path).toEqual(result.items);
+        expect(result.segments).toEqual([result.items]);
+        expect(result.segmentExits).toEqual([{ startEdge: edge('0101/NW') }]);
+      });
+
+      it('records a trailing edge atom as endEdge', () => {
+        const result = hexPath.resolve('0101 - 0103 - 0103/S');
+        expect(result.segments).toEqual([[hex(1, 1), hex(1, 2), hex(1, 3)]]);
+        expect(result.segmentExits).toEqual([{ endEdge: edge('0103/S') }]);
+      });
+
+      it('supports exits at both ends, even of a single hex', () => {
+        const result = hexPath.resolve('0101/N - 0101 - 0101/S');
+        expect(result.segments).toEqual([[hex(1, 1)]]);
+        expect(result.segmentExits).toEqual([
+          { startEdge: edge('0101/N'), endEdge: edge('0101/S') },
+        ]);
+      });
+
+      it('accepts the edge named from its opposite side', () => {
+        // 0102/S and 0103/N are the same hexside; the path still starts/ends at 0103.
+        const leading = hexPath.resolve('0102/S - 0103 - 0105');
+        expect(leading.segments).toEqual([[hex(1, 3), hex(1, 4), hex(1, 5)]]);
+        expect(leading.segmentExits).toEqual([{ startEdge: edge('0103/N') }]);
+
+        const trailing = hexPath.resolve('0105 - 0103 - 0102/S');
+        expect(trailing.segments).toEqual([[hex(1, 5), hex(1, 4), hex(1, 3)]]);
+        expect(trailing.segmentExits).toEqual([{ endEdge: edge('0103/N') }]);
+      });
+
+      it('accepts clock-hour edge atoms', () => {
+        const result = hexPath.resolve('0101@12 - 0101 - 0102');
+        expect(result.segmentExits).toEqual([{ startEdge: edge('0101/N') }]);
+      });
+
+      it('accepts relative steps before a trailing edge atom', () => {
+        const result = hexPath.resolve('0101 - 2s - 0103/S');
+        expect(result.segments).toEqual([[hex(1, 1), hex(1, 2), hex(1, 3)]]);
+        expect(result.segmentExits).toEqual([{ endEdge: edge('0103/S') }]);
+      });
+    });
+
+    describe('short form', () => {
+      it('starts at the hex named by a leading edge atom', () => {
+        const result = hexPath.resolve('0101/NW - 0103');
+        expect(result.segments).toEqual([[hex(1, 1), hex(1, 2), hex(1, 3)]]);
+        expect(result).toEqual(hexPath.resolve('0101/NW - 0101 - 0103'));
+      });
+
+      it('ends at the hex named by a trailing edge atom', () => {
+        const result = hexPath.resolve('0101 - 0103/S');
+        expect(result.segments).toEqual([[hex(1, 1), hex(1, 2), hex(1, 3)]]);
+        expect(result).toEqual(hexPath.resolve('0101 - 0103 - 0103/S'));
+      });
+
+      it('supports both ends at once', () => {
+        const result = hexPath.resolve('0101/N - 0102 - 0103/S');
+        expect(result).toEqual(hexPath.resolve('0101/N - 0101 - 0103 - 0103/S'));
+      });
+
+      it('uses the on-map side when the named hex is off-map', () => {
+        const onMap = new HexPath(new HexMesh(Hex.createRectangularGrid(5, 5, 'flat-down', 1, 1)));
+        const leading = onMap.resolve('0100/S - 0103');
+        expect(leading.segments).toEqual([[hex(1, 1), hex(1, 2), hex(1, 3)]]);
+        const trailing = onMap.resolve('0103 - 0100/S');
+        expect(trailing.segments).toEqual([[hex(1, 3), hex(1, 2), hex(1, 1)]]);
+      });
+
+      it('honors the flipped connector', () => {
+        const flipped = hexPath.resolve('0101 ~ 0302').segments;
+        expect(hexPath.resolve('0101/N ~ 0302').segments).toEqual(flipped);
+        expect(hexPath.resolve('0101 ~ 0302/S').segments).toEqual(flipped);
+      });
+    });
+
+    describe('multiple segments', () => {
+      it('aligns exits with segments by index', () => {
+        const result = hexPath.resolve('0101/N - 0101 - 0102, 0301 - 0302, 0501 - 0502 - 0502/S');
+        expect(result.segments).toHaveLength(3);
+        expect(result.segmentExits).toEqual([
+          { startEdge: edge('0101/N') },
+          {},
+          { endEdge: edge('0502/S') },
+        ]);
+      });
+
+      it('starts a fresh segment for a leading edge atom after a jump', () => {
+        const result = hexPath.resolve('0101 - 0102 0301/N - 0302');
+        expect(result.segments).toEqual([
+          [hex(1, 1), hex(1, 2)],
+          [hex(3, 1), hex(3, 2)],
+        ]);
+        expect(result.segmentExits).toEqual([{}, { startEdge: edge('0301/N') }]);
+      });
+
+      it('keeps exits only on the outer pieces when exclude splits a segment', () => {
+        const result = hexPath.resolve('0101/N - 0105 - 0105/S exclude 0103');
+        expect(result.segments).toEqual([
+          [hex(1, 1), hex(1, 2)],
+          [hex(1, 4), hex(1, 5)],
+        ]);
+        expect(result.segmentExits).toEqual([
+          { startEdge: edge('0101/N') },
+          { endEdge: edge('0105/S') },
+        ]);
+      });
+
+      it('drops an exit when its terminal hex is excluded', () => {
+        const result = hexPath.resolve('0101/N - 0103 - 0103/S exclude 0101 0103');
+        expect(result.segments).toEqual([[hex(1, 2)]]);
+        expect(result.segmentExits).toBeUndefined();
+      });
+
+      it('keeps the start exit of a closed loop', () => {
+        const result = hexPath.resolve('0101/N - 0101 - 0103 - 0303 close');
+        expect(result.segmentExits).toEqual([{ startEdge: edge('0101/N') }]);
+      });
+    });
+
+    describe('existing geometry is unaffected', () => {
+      it('leaves pure edge paths as edge geometry without exits', () => {
+        for (const expr of [
+          '0101/N',
+          '0101/N - 0101/SE',
+          '0101/N - 0102/N',
+          '0101/N 0102/N',
+          '0101/N, 0102/N',
+        ]) {
+          const result = hexPath.resolve(expr);
+          expect(result.type).toBe('edge');
+          expect(result.segmentExits).toBeUndefined();
+        }
+      });
+
+      it('leaves pure hex paths without exits', () => {
+        expect(hexPath.resolve('0101 - 0103, 0301')).not.toHaveProperty('segmentExits');
+      });
+    });
+
+    describe('invalid mixtures', () => {
+      it.each([
+        ['edge atom mid-path', '0101 - 0102/N - 0103'],
+        ['explicit edge atom mid-path', '0101 - 0102 - 0102/S - 0103'],
+        ['two leading edge atoms', '0101/N - 0101/S - 0102'],
+        ['two trailing edge atoms', '0101 - 0102 - 0102/S - 0102/SE'],
+        ['detached edge atom after a hex path', '0101 - 0102, 0103/N'],
+        ['edge-to-edge path inside a hex expression', '0101 - 0102, 0103/N - 0105/S'],
+        ['hex path inside an edge expression', '0101/N, 0102/N - 0103'],
+        ['excluded edge atom', '0101 - 0103 exclude 0102/N - 0103'],
+        ['step after a trailing edge atom', '0101 - 0102 - 0102/S - 1s'],
+        ['close after a trailing edge atom', '0101 - 0103 - 0303 - 0303/S close'],
+        ['fill after a trailing edge atom', '0101 - 0103 - 0303 - 0303/S fill'],
+        ['vertex atom at the end', '0101 - 0102 - 0102.1'],
+      ])('rejects %s', (_name, expr) => {
+        expect(() => hexPath.resolve(expr)).toThrow(/Inconsistent geometry type/);
+      });
+    });
+
+    describe('serialize', () => {
+      const roundTrip = (expr: string) => {
+        const { segments = [], type, segmentExits } = hexPath.resolve(expr);
+        return hexPath.serialize(segments, type, segmentExits);
+      };
+
+      it('emits the explicit form, naming edges from the terminal hex', () => {
+        expect(roundTrip('0101/NW - 0102 - 0103/S, 0301 - 0302')).toBe(
+          '0101/NW - 0101 - 0102 - 0103 - 0103/S, 0301 - 0302'
+        );
+        expect(roundTrip('0102/S - 0103 - 0104')).toBe('0103/N - 0103 - 0104');
+      });
+
+      it('round-trips to an identical result', () => {
+        const at = '0101/NW - 0101 - 0102 - 0103 - 0103/S, 0301 - 0302';
+        expect(hexPath.resolve(roundTrip(at))).toEqual(hexPath.resolve(at));
+      });
+
+      it.each([
+        ['no longer borders', '0101/N - 0102 - 0102/SE'],
+        ['was just crossed to reach', '0101/N - 0102 - 0102/S'],
+      ])('drops an end exit that %s the new terminal hex', (_name, expr) => {
+        const { segments = [], type, segmentExits } = hexPath.resolve(expr);
+        segments[0].push(hex(1, 3));
+        expect(hexPath.serialize(segments, type, segmentExits)).toBe('0101/N - 0101 - 0102 - 0103');
+      });
+
+      it('skips segments emptied by a mutation, keeping later exits aligned', () => {
+        const { segments = [], type, segmentExits } = hexPath.resolve('0101, 0301/N - 0302');
+        segments[0] = [];
+        expect(hexPath.serialize(segments, type, segmentExits)).toBe('0301/N - 0301 - 0302');
+      });
     });
   });
 

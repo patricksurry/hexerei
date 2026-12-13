@@ -10,15 +10,24 @@ interface TerrainChipProps {
   orientation?: Hex.Orientation;
 }
 
-export const TerrainChip = ({ color, geometry, active, title, size = 16, orientation = 'flat-down' }: TerrainChipProps) => {
+export const TerrainChip = ({
+  color,
+  geometry,
+  active,
+  title,
+  size = 16,
+  orientation = 'flat-down',
+}: TerrainChipProps) => {
   const isPointy = Hex.orientationTop(orientation) === 'pointy';
   const content = (() => {
     switch (geometry) {
       case 'hex':
         // Regular hexagon vertices, circumradius 7, centered at (8,8)
-        return isPointy
-          ? <polygon points="8,1 14.1,4.5 14.1,11.5 8,15 1.9,11.5 1.9,4.5" />
-          : <polygon points="15,8 11.5,14.1 4.5,14.1 1,8 4.5,1.9 11.5,1.9" />;
+        return isPointy ? (
+          <polygon points="8,1 14.1,4.5 14.1,11.5 8,15 1.9,11.5 1.9,4.5" />
+        ) : (
+          <polygon points="15,8 11.5,14.1 4.5,14.1 1,8 4.5,1.9 11.5,1.9" />
+        );
       case 'edge':
         return (
           <>
@@ -39,6 +48,7 @@ export const TerrainChip = ({ color, geometry, active, title, size = 16, orienta
       style={{ width: size + 4, height: size + 4 }}
     >
       <svg viewBox="0 0 16 16" width={size} height={size}>
+        <title>{title}</title>
         <g
           fill={geometry === 'edge' ? 'none' : color}
           stroke={geometry === 'edge' ? color : 'none'}

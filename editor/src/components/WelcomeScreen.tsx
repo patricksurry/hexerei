@@ -11,11 +11,11 @@ export const WelcomeScreen = ({ onNewMap, onOpenMap }: WelcomeScreenProps) => (
       <h1 className="welcome-title">hexerei</h1>
       <p className="welcome-subtitle">Spatial IDE for hex maps</p>
       <div className="welcome-actions">
-        <button className="welcome-btn" onClick={onNewMap}>
+        <button type="button" className="welcome-btn" onClick={onNewMap}>
           Create New Map
           <span className="welcome-shortcut">Cmd+N</span>
         </button>
-        <button className="welcome-btn" onClick={onOpenMap}>
+        <button type="button" className="welcome-btn" onClick={onOpenMap}>
           Open Existing Map
           <span className="welcome-shortcut">Cmd+O</span>
         </button>

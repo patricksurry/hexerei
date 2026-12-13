@@ -1,3 +1,5 @@
+- [ ] check RFC re sided - five values seems bad: the RFC defines side as having 5 values: "left", "right", "both", "in", "out"
+
 - [ ] map creation/modification issues
   - Lossless HexPath ↔ cube coord round-trip (future standalone exercise)       
   - Rewriting at expressions when label format changes on existing map

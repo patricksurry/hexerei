@@ -17,7 +17,9 @@ describe('Canvas Drawing', () => {
     set fillStyle(_val: string) {},
     set strokeStyle(_val: string) {},
     set lineWidth(_val: number) {},
-    set font(val: string) { _currentFont = val; },
+    set font(val: string) {
+      _currentFont = val;
+    },
     set textAlign(_val: string) {},
     set textBaseline(_val: string) {},
     set globalAlpha(_val: number) {},
@@ -129,7 +131,9 @@ describe('Canvas Drawing', () => {
     const fontValues: string[] = [];
     const spyCtx = {
       ...mockCtx,
-      set font(val: string) { fontValues.push(val); },
+      set font(val: string) {
+        fontValues.push(val);
+      },
       set fillStyle(_v: string) {},
       set strokeStyle(_v: string) {},
       set lineWidth(_v: number) {},
@@ -145,33 +149,35 @@ describe('Canvas Drawing', () => {
     // Scene with radius ~20 (simulating zoom level A)
     const makeScene = (radius: number): Scene => ({
       ...mockScene,
-      hexagons: [{
-        hexId: '0,0,0',
-        corners: [
-          { x: 100, y: 100 - radius },
-          { x: 100 + radius, y: 100 },
-          { x: 100, y: 100 + radius },
-          { x: 100 - radius, y: 100 + radius },
-          { x: 100 - radius, y: 100 },
-          { x: 100 - radius, y: 100 - radius },
-        ],
-        center: { x: 100, y: 100 },
-        fill: '#fff',
-        label: '0101',
-      }],
+      hexagons: [
+        {
+          hexId: '0,0,0',
+          corners: [
+            { x: 100, y: 100 - radius },
+            { x: 100 + radius, y: 100 },
+            { x: 100, y: 100 + radius },
+            { x: 100 - radius, y: 100 + radius },
+            { x: 100 - radius, y: 100 },
+            { x: 100 - radius, y: 100 - radius },
+          ],
+          center: { x: 100, y: 100 },
+          fill: '#fff',
+          label: '0101',
+        },
+      ],
     });
 
     // Zoom level A: radius 20
     fontValues.length = 0;
     drawScene(spyCtx, makeScene(20));
-    const fontA = fontValues.find(f => f.includes('px'));
+    const fontA = fontValues.find((f) => f.includes('px'));
     expect(fontA).toBeDefined();
     const sizeA = parseFloat(fontA!);
 
     // Zoom level B: radius 60 (3x zoom)
     fontValues.length = 0;
     drawScene(spyCtx, makeScene(60));
-    const fontB = fontValues.find(f => f.includes('px'));
+    const fontB = fontValues.find((f) => f.includes('px'));
     expect(fontB).toBeDefined();
     const sizeB = parseFloat(fontB!);
 
@@ -195,7 +201,9 @@ describe('Canvas Drawing', () => {
         const size = match ? parseFloat(match[1]) : 10;
         return { width: size * 2.4 };
       }),
-      set font(val: string) { _currentFont = val; },
+      set font(val: string) {
+        _currentFont = val;
+      },
       set fillStyle(_v: string) {},
       set strokeStyle(_v: string) {},
       set lineWidth(_v: number) {},
@@ -210,20 +218,22 @@ describe('Canvas Drawing', () => {
 
     const makeScene = (radius: number): Scene => ({
       ...mockScene,
-      hexagons: [{
-        hexId: '0,0,0',
-        corners: [
-          { x: 100, y: 100 - radius },
-          { x: 100 + radius, y: 100 },
-          { x: 100, y: 100 + radius },
-          { x: 100 - radius, y: 100 + radius },
-          { x: 100 - radius, y: 100 },
-          { x: 100 - radius, y: 100 - radius },
-        ],
-        center: { x: 100, y: 100 },
-        fill: '#fff',
-        label: '0101',
-      }],
+      hexagons: [
+        {
+          hexId: '0,0,0',
+          corners: [
+            { x: 100, y: 100 - radius },
+            { x: 100 + radius, y: 100 },
+            { x: 100, y: 100 + radius },
+            { x: 100 - radius, y: 100 + radius },
+            { x: 100 - radius, y: 100 },
+            { x: 100 - radius, y: 100 - radius },
+          ],
+          center: { x: 100, y: 100 },
+          fill: '#fff',
+          label: '0101',
+        },
+      ],
     });
 
     // Zoom A: radius 20

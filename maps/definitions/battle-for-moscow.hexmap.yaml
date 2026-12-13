@@ -2,52 +2,67 @@ hexmap: "1.0"
 
 metadata:
   id: battle-for-moscow
-  version: "1.1"
+  version: "2.0"
   title: "Battle for Moscow"
-  description: "Introductory wargame representing the German advance on Moscow, 1941."
+  description: "Accurate transcription of Frank Chadwick's 1986 GDW introductory wargame representing the German advance on Moscow, 1941."
   designer: "Frank Chadwick"
-  publisher: "GDW"
+  publisher: "Game Designers' Workshop"
   date: "1986"
   source:
     url: "https://grognard.com/bfm/game.html"
-    notes: "Based on the original GDW map and rules. Grid size 14x11."
+    notes: "Transcribed from maps/images/battle-for-moscow-map-full.jpg (14x10 grid, hexes 1701-3010)."
 
 layout:
   orientation: flat-up
   label: XXYY
   origin: top-left
-  # Simple rectangle 14x11, then subtract specific phantom hexes
-  all: "0101 - 1401 - 1411 - 0111 fill exclude 0211, 0411, 0611, 0811, 1011, 1211, 1411"
-  georef:
+  all: "1701 - 3001 - 3010 - 1710 fill"
+  georeference:
     scale: 16000 # ~10 miles per hex
     projection: mercator
 
 terrain:
   hex:
     clear:
-      style: { color: "#ffffff" }
+      name: Clear
+      style: { color: "#ebe3ca" }
     forest:
+      name: Forest
       properties: { defense: 2, move_cost: 2 }
-      style: { color: "#aaddaa" }
-    swamp:
-      properties: { defense: 2, move_cost: 3 }
-      style: { color: "#cccc88" }
+      style: { color: "#9ab878" }
     city:
-      properties: { defense: 3, move_cost: 1 } # Road bonus usually applies
-      style: { color: "#888888" }
+      name: City
+      modifier: true
+      properties: { defense: 3, move_cost: 1 }
+      style: { color: "#7a756c" }
     major_city:
+      name: Major City
+      modifier: true
       properties: { defense: 4, move_cost: 1, supply_source: true }
-      style: { color: "#444444" }
-  
+      style: { color: "#8c3c3c" }
+    fortification:
+      name: Fortification
+      modifier: true
+      properties: { defense: 2 }
+      style: { color: "#c9c4b8" }
+    german_setup:
+      name: German Setup
+      modifier: true
+      style: { color: "#333333" }
+    soviet_setup:
+      name: Soviet Setup
+      modifier: true
+      style: { color: "#c0392b" }
+    railroad:
+      name: Railroad
+      path: true
+      modifier: true
+      style: { stroke: "#b03025", stroke_width: 2.5 }
+
   edge:
     river:
-      style: { stroke: "#4444ff", stroke_width: 3 }
-  
-  path:
-    road:
-      style: { stroke: "#666666", stroke_width: 2 }
-    railroad:
-      style: { stroke: "#000000", stroke_width: 2, pattern: "dashed" }
+      name: River
+      style: { stroke: "#2c6b96", stroke_width: 3 }
 
 features:
   # === Base Layer ===
@@ -55,113 +70,150 @@ features:
     terrain: clear
     elevation: 0
 
-  # === Cities ===
+  # === Forests (25 hexes) ===
+  - at: "1801 1802 1901 2001"
+    terrain: forest
+  - at: "1807 1808 1908 2008 2009 2110"
+    terrain: forest
+  - at: "2005 2204"
+    terrain: forest
+  - at: "2301 2302 2303 2304 2308"
+    terrain: forest
+  - at: "2406 2501 2502 2505 2506"
+    terrain: forest
+  - at: "2801 2903 3004"
+    terrain: forest
 
-  - at: "0105 0205"
+  # === Fortification Defense Lines ===
+  - id: vyazma_defense_line
+    at: "2101 2102 2103 2104 2105 2106 2107"
+    terrain: fortification
+    label: "Vyazma Defense Line"
+    tags: defense
+
+  - id: mozhaisk_defense_line
+    at: "2401 2402 2403 2404 2405"
+    terrain: fortification
+    label: "Mozhaisk Defense Line"
+    tags: defense
+
+  - id: moscow_defense_line
+    at: "2601 2602 2603 2604 2702 2704 2705 2706 2707 2803"
+    terrain: fortification
+    label: "Moscow Defense Line"
+    tags: defense
+
+  # === Setup Zones ===
+  - id: german_setup_hexes
+    at: "1703 1704 1706 1707 1801 1802 1803 1804 1805 1806 1809 1810 1905 1906 1907 1909 1910 2006 2007 2008 2009 2010"
+    terrain: german_setup
+    tags: setup
+
+  - id: soviet_setup_hexes
+    at: "1901 1902 1903 1904 2005 2104 2105 2106 2107 2108 2109 2110 2403"
+    terrain: soviet_setup
+    tags: setup
+
+  # === Cities ===
+  - at: "1804"
     terrain: city
     label: "Smolensk"
-
-  - at: "0601 0602"
-    terrain: city
-    label: "Rzhev"
-
-  - at: "0603 0604"
-    terrain: city
-    label: "Vyazma"
-
-  - at: "0805"
-    terrain: city
-    label: "Kaluga"
-
-  - at: "0207"
+  - at: "1907"
     terrain: city
     label: "Roslavl"
-
-  - at: "0409"
+  - at: "2109"
     terrain: city
     label: "Bryansk"
-
-  - at: "0809"
+  - at: "2201"
+    terrain: city
+    label: "Rzhev"
+  - at: "2203"
+    terrain: city
+    label: "Vyazma"
+  - at: "2403"
+    terrain: city
+    label: "Mozhaisk"
+  - at: "2405"
+    terrain: city
+    label: "Kaluga"
+  - at: "2409"
     terrain: city
     label: "Orel"
-
-  - at: "1107"
+  - at: "2707"
     terrain: city
     label: "Tula"
     tags: victory
-
-  - at: "1406"
+  - at: "3005"
     terrain: city
     label: "Ryazan"
-
-  - at: "1301 1401"
-    terrain: city
-    label: "Kalinin"
-    tags: victory
-
-  - at: "1202 1203"
+  - at: "2703"
     terrain: major_city
     label: "Moscow"
     tags: victory
     properties: { victory_points: 10 }
 
-  # === Forests ===
-  # North forests
-  - at: "0101 - 0501 - 0502 - 0102 fill"
-    terrain: forest
-    
-  - at: "0701 0801 0901 1001 1101"
-    terrain: forest
-
-  # Central forests
-  - at: "0302 0402 0403 0502 0503"
-    terrain: forest
-
-  # Bryansk forests
-  - at: "0109 0209 0309 0408 0508"
-    terrain: forest
-
-  # Tula woods
-  - at: "1007 1008 1108"
-    terrain: forest
-
   # === Rivers ===
-  - at: "0104/N - 0204/N - 0304/N - 0404/N" 
+  - at: "1705/S 1805/NW 1805/N 1805/NE 1905/S 2005/NW 2005/N 2004/SE 2104/SW 2104/NW 2104/N 2103/SE"
     terrain: river
-    label: "Dneiper"
+    label: "Dnieper"
 
-  - at: "0605/N - 0705/N - 0805/N - 0905/N - 1006/N - 1106/N"
+  - at: "2105/S 2105/SE 2105/NE 2204/N 2204/NE 2204/SE 2305/S 2405/SW 2405/S 2506/SW 2506/S 2506/SE 2605/S 2605/SE 2605/NE 2705/S 2705/SE 2804/S 2804/SE 2904/S 3004/SW 3004/S"
     terrain: river
     label: "Oka"
 
-  - at: "1002/N - 1102/N - 1202/N - 1303/N"
+  - at: "2505/N 2505/NE 2604/S"
     terrain: river
-    label: "Volga"
 
-  # === Roads and Railroads ===
-  - at: "0205 - 0304 - 0404 - 0503 - 0603"
+  - at: "2406/SE 2407/NE 2407/SE 2408/NE 2508/S 2509/NE 2509/SE 2510/NE 2510/SE"
+    terrain: river
+
+  - at: "2804/NE 2803/S 2704/NE 2703/S 2703/SW 2703/NW 2602/NE 2601/SE 2601/NE"
+    terrain: river
+    label: "Moskva"
+
+  # === Railroads ===
+  # Leading/trailing edge atoms (e.g. 1702/NW) mark where a line exits across the map border.
+  - at: "1702/NW - 1702 - 1801 - 1902 - 2002 - 2102 - 2201 - 2302 - 2402 - 2502 - 2602 - 2703"
     terrain: railroad
-    label: "Smolensk-Vyazma Rail"
+    label: "Northern Rail"
 
-  - at: "0603 - 0703 - 0803 - 0902 - 1002 - 1102 - 1202"
+  - at: "2501/NW - 2501 - 2601 - 2602"
     terrain: railroad
-    label: "Vyazma-Moscow Rail"
 
-  - at: "0809 - 0908 - 1008 - 1107"
+  - at: "2703 - 2702 - 2801 - 2901 - 2901/NE"
     terrain: railroad
-    label: "Orel-Tula Rail"
-    
-  - at: "1107 - 1106 - 1105 - 1104 - 1203"
+
+  - at: "2801 - 2902 - 3002 - 3002/NE"
     terrain: railroad
-    label: "Tula-Moscow Rail"
 
-  - at: "0409 - 0508 - 0607 - 0706 - 0805"
-    terrain: road
-    label: "Bryansk-Kaluga Road"
+  - at: "2703 - 2803 - 2903 - 3003 - 3003/NE"
+    terrain: railroad
 
-  # === Regions / Setup Zones ===
-  
-  - id: german_setup
-    at: "0101 - 0401 - 0411 - 0111 fill"
-    label: "German Start Line"
-    tags: setup
+  - at: "2703 - 2803 - 2904 - 3004 - 3004/NE"
+    terrain: railroad
+
+  - at: "1705/NW - 1705 - 1804 - 1904 - 2004 - 2104 - 2203 - 2303 - 2403 - 2503 - 2603 - 2703"
+    terrain: railroad
+    label: "Smolensk-Moscow Main"
+
+  - at: "2201 - 2202 - 2203"
+    terrain: railroad
+
+  - at: "1804 - 1805 - 1906 - 1907 - 2007 - 2108 - 2109 - 2209 - 2309 - 2409"
+    terrain: railroad
+    label: "Smolensk-Bryansk-Orel"
+
+  - at: "1710/SW - 1710 - 1809 - 1909 - 2009 - 2109 - 2208 - 2308 - 2307 - 2406 - 2405 - 2505 - 2504 - 2603 - 2703"
+    terrain: railroad
+    label: "Bryansk-Kaluga-Moscow"
+
+  - at: "2109 - 2110 - 2110/S"
+    terrain: railroad
+
+  - at: "2410/S - 2410 - 2409 - 2509 - 2608 - 2708 - 2707 - 2706 - 2705 - 2704 - 2703"
+    terrain: railroad
+    label: "Orel-Tula-Moscow"
+
+  - at: "2703 - 2803 - 2804 - 2905 - 3005 - 3006 - 3006/SE"
+    terrain: railroad
+    label: "Moscow-Ryazan"

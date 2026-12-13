@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HexMapDocument } from '@hexmap/core';
-import { describe, expect, it } from 'vitest';
+import { Hex, HexMapDocument } from '@hexmap/core';
+import { describe, expect, it, vi } from 'vitest';
 import { MapModel } from './model.js';
 import { buildScene } from './scene.js';
 
@@ -249,9 +249,9 @@ describe('MapModel', () => {
       expect(model.terrainDefs('edge').get('cliff')?.onesided).toBe(true);
     });
 
-    it('preserves path property in properties', () => {
+    it('preserves path property on terrain def (including legacy properties.path fallback)', () => {
       const model = MapModel.load(MULTI_GEOM_YAML);
-      expect(model.terrainDefs('hex').get('road')?.properties?.path).toBe(true);
+      expect(model.terrainDefs('hex').get('road')?.path).toBe(true);
     });
   });
 
@@ -334,6 +334,69 @@ describe('MapModel', () => {
       const vtx = scene.vertexTerrain[0];
       expect(vtx.point).toBeDefined();
       expect(vtx.color).toBe('#888888');
+    });
+  });
+
+  describe('Edge-terminated hex paths', () => {
+    it('carries segmentExits from HexPath onto the feature item', () => {
+      const model = MapModel.load(
+        `${MULTI_GEOM_YAML}  - at: "0101/N - 0101 - 0103 - 0103/S"\n    terrain: road\n`
+      );
+      const road = model.features[1];
+      const hex = (row: number) => Hex.offsetToCube(1, row, 'flat-down');
+      expect(road.geometryType).toBe('hex');
+      expect(road.hexIds).toHaveLength(3);
+      expect(road.edgeIds).toEqual([]);
+      expect(road.segmentExits).toEqual([
+        {
+          startEdge: Hex.getCanonicalBoundaryId(hex(1), hex(0)),
+          endEdge: Hex.getCanonicalBoundaryId(hex(3), hex(4)),
+        },
+      ]);
+    });
+
+    it('leaves segmentExits undefined for ordinary features', () => {
+      const model = MapModel.load(MULTI_GEOM_YAML);
+      expect(model.features[0].segmentExits).toBeUndefined();
+    });
+
+    it('resolves every Battle for Moscow border rail exit to an off-map hexside', () => {
+      const mapPath = resolve(__dirname, '../../maps/definitions/battle-for-moscow.hexmap.yaml');
+      const warn = vi.spyOn(console, 'warn');
+      const model = MapModel.load(readFileSync(mapPath, 'utf-8'));
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+
+      const exitHexes: string[] = [];
+      for (const feature of model.features) {
+        for (const [i, exits] of (feature.segmentExits ?? []).entries()) {
+          const segment = feature.segments?.[i] ?? [];
+          const terminals = [
+            [exits.startEdge, segment[0]],
+            [exits.endEdge, segment[segment.length - 1]],
+          ];
+          for (const [edgeId, hexId] of terminals) {
+            if (!(edgeId && hexId)) continue;
+            const { hexA, hexB } = Hex.parseBoundaryId(edgeId);
+            const onMap = [hexA, hexB].filter((c) => c && model.mesh.getHex(Hex.hexId(c)));
+            expect(onMap.map((c) => c && Hex.hexId(c))).toEqual([hexId]);
+            exitHexes.push(model.computedHex(hexId)?.label ?? '');
+          }
+        }
+      }
+      expect(exitHexes.sort()).toEqual([
+        '1702',
+        '1705',
+        '1710',
+        '2110',
+        '2410',
+        '2501',
+        '2901',
+        '3002',
+        '3003',
+        '3004',
+        '3006',
+      ]);
     });
   });
 

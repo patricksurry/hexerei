@@ -1,8 +1,14 @@
 import type { Orientation } from '../math/hex-math.js';
 
 export type LayoutOrigin = 'top-left' | 'bottom-left' | 'top-right' | 'bottom-right';
-export type TerrainTypeClass = 'base' | 'modifier';
 export type FeatureSide = 'both' | 'in' | 'out' | 'left' | 'right';
+
+/** RFC terrain vocabulary key pattern: lowercase snake_case starting with a letter. */
+export const TERRAIN_KEY_REGEX = /^[a-z][a-z0-9_]*$/;
+
+export function isValidTerrainKey(key: string): boolean {
+  return TERRAIN_KEY_REGEX.test(key);
+}
 
 export interface GeoReference {
   scale?: number;
@@ -17,7 +23,7 @@ export interface HexMapLayout {
   all: string;
   label?: string;
   origin?: LayoutOrigin;
-  georef?: GeoReference;
+  georeference?: GeoReference;
 }
 
 export interface HexMapMetadata {
@@ -40,7 +46,8 @@ export interface TerrainStyle {
 
 export interface TerrainTypeDef {
   name?: string;
-  type?: TerrainTypeClass;
+  modifier?: boolean;
+  path?: boolean;
   onesided?: boolean;
   style?: TerrainStyle;
   properties?: Record<string, unknown>;

@@ -21,6 +21,7 @@ const ORIGINS: OptionPickerOption<Origin>[] = [
     label: 'Top Left',
     svg: (
       <svg viewBox="0 0 24 24">
+        <title>Top Left</title>
         <rect x="3" y="3" width="18" height="18" rx="1" className="origin-outline" />
         <polygon points={hexAt(6, 6)} className="origin-dot" />
       </svg>
@@ -31,6 +32,7 @@ const ORIGINS: OptionPickerOption<Origin>[] = [
     label: 'Top Right',
     svg: (
       <svg viewBox="0 0 24 24">
+        <title>Top Right</title>
         <rect x="3" y="3" width="18" height="18" rx="1" className="origin-outline" />
         <polygon points={hexAt(18, 6)} className="origin-dot" />
       </svg>
@@ -41,6 +43,7 @@ const ORIGINS: OptionPickerOption<Origin>[] = [
     label: 'Bottom Left',
     svg: (
       <svg viewBox="0 0 24 24">
+        <title>Bottom Left</title>
         <rect x="3" y="3" width="18" height="18" rx="1" className="origin-outline" />
         <polygon points={hexAt(6, 18)} className="origin-dot" />
       </svg>
@@ -51,6 +54,7 @@ const ORIGINS: OptionPickerOption<Origin>[] = [
     label: 'Bottom Right',
     svg: (
       <svg viewBox="0 0 24 24">
+        <title>Bottom Right</title>
         <rect x="3" y="3" width="18" height="18" rx="1" className="origin-outline" />
         <polygon points={hexAt(18, 18)} className="origin-dot" />
       </svg>

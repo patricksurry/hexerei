@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from 'vitest';
 import { HexMapDocument } from './document.js';
-import type { Feature } from './types.js';
+import { type Feature, isValidTerrainKey } from './types.js';
 
 const SAMPLE_YAML = `hexmap: "1.0"
 metadata:
@@ -201,5 +201,25 @@ describe('HexMapDocument terrain mutation', () => {
     const terrain = doc.getTerrain();
     expect(terrain.hex?.forest).toBeUndefined();
     expect(terrain.hex?.clear).toBeDefined();
+  });
+
+  test('setTerrainType supports RFC modifier and path booleans', () => {
+    const doc = new HexMapDocument(SAMPLE_YAML_WITH_FEATURES);
+    doc.setTerrainType('hex', 'road', { modifier: true, path: true, style: { color: '#996633' } });
+    const road = doc.getTerrain().hex?.road;
+    expect(road?.modifier).toBe(true);
+    expect(road?.path).toBe(true);
+  });
+
+  test('setTerrainType rejects keys violating RFC terrain identifier pattern', () => {
+    const doc = new HexMapDocument(SAMPLE_YAML_WITH_FEATURES);
+    expect(isValidTerrainKey('major_city')).toBe(true);
+    expect(isValidTerrainKey('hill2')).toBe(true);
+    expect(isValidTerrainKey('Forest')).toBe(false);
+    expect(isValidTerrainKey('2nd_hill')).toBe(false);
+    expect(isValidTerrainKey('dark-forest')).toBe(false);
+    expect(isValidTerrainKey('dark forest')).toBe(false);
+    expect(() => doc.setTerrainType('hex', 'InvalidKey', { style: { color: '#fff' } })).toThrow();
+    expect(() => doc.setTerrainType('hex', 'bad-key', { style: { color: '#fff' } })).toThrow();
   });
 });

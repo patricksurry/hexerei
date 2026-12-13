@@ -1,4 +1,4 @@
-import type { FeatureSide, GeometryType } from '@hexmap/core';
+import type { FeatureSide, GeometryType, SegmentExits } from '@hexmap/core';
 
 export type HighlightStyle = 'select' | 'hover' | 'ghost' | 'dim';
 
@@ -22,6 +22,7 @@ export interface FeatureItem {
   edgeIds: string[];
   vertexIds: string[];
   segments?: string[][]; // from HexPathResult.segments, for path rendering
+  segmentExits?: SegmentExits[]; // from HexPathResult.segmentExits, index-aligned with segments
   elevation?: number;
   properties?: Record<string, unknown>;
   side?: FeatureSide;

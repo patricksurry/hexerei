@@ -68,18 +68,21 @@ export const CommandBar = forwardRef<CommandBarRef, CommandBarProps>(
       if (mode !== 'path') return value;
 
       const tokens = value.split(/(\s+|[,;!+-])/);
-      return tokens.map((token, i) => {
+      let offset = 0;
+      return tokens.map((token) => {
         if (!token) return null;
-        if (/\s+/.test(token)) return <span key={i}>{token}</span>;
+        const key = `${offset}:${token}`;
+        offset += token.length;
+        if (/\s+/.test(token)) return <span key={key}>{token}</span>;
         if ([',', ';', '!', '+', '-'].includes(token))
           return (
-            <span key={i} style={{ color: 'var(--text-secondary)' }}>
+            <span key={key} style={{ color: 'var(--text-secondary)' }}>
               {token}
             </span>
           );
         if (token === '@all')
           return (
-            <span key={i} style={{ color: 'var(--text-primary)', fontWeight: 'bold' }}>
+            <span key={key} style={{ color: 'var(--text-primary)', fontWeight: 'bold' }}>
               {token}
             </span>
           );
@@ -91,7 +94,7 @@ export const CommandBar = forwardRef<CommandBarRef, CommandBarProps>(
         if (token.includes('@')) color = 'var(--accent-edge)'; // Approximate
 
         return (
-          <span key={i} style={{ color }}>
+          <span key={key} style={{ color }}>
             {token}
           </span>
         );
@@ -135,47 +138,68 @@ export const CommandBar = forwardRef<CommandBarRef, CommandBarProps>(
           </div>
         </div>
         {showKeyDropdown && (
-          <ul className="command-dropdown" role="listbox">
+          <div className="command-dropdown" role="listbox">
             {SEARCH_KEYS.map((key) => (
-              <li
+              <div
                 key={key}
+                role="option"
+                tabIndex={0}
                 aria-selected={false}
                 className="command-dropdown-item"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    onChange?.(`/${key}:`);
+                  }
+                }}
                 onClick={() => onChange?.(`/${key}:`)}
               >
                 {key}
-              </li>
+              </div>
             ))}
-          </ul>
+          </div>
         )}
         {showGotoDropdown && (
-          <ul className="command-dropdown" role="listbox">
+          <div className="command-dropdown" role="listbox">
             {gotoSuggestions?.map((s) => (
-              <li
+              <div
                 key={s.index}
+                role="option"
+                tabIndex={0}
                 aria-selected={false}
                 className="command-dropdown-item"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    onSubmit?.(`@${s.label}`);
+                  }
+                }}
                 onClick={() => onSubmit?.(`@${s.label}`)}
               >
                 {s.label}
-              </li>
+              </div>
             ))}
-          </ul>
+          </div>
         )}
         {showCommandDropdown && (
-          <ul className="command-dropdown" role="listbox">
+          <div className="command-dropdown" role="listbox">
             {filteredCommands.map((cmd) => (
-              <li
+              <div
                 key={cmd.label}
+                role="option"
+                tabIndex={0}
                 aria-selected={false}
                 className="command-dropdown-item"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    onChange?.(`>${cmd.label}`);
+                  }
+                }}
                 onClick={() => onChange?.(`>${cmd.label}`)}
               >
                 <span>{cmd.label}</span>
                 <span className="command-hint">{cmd.description}</span>
-              </li>
+              </div>
             ))}
-          </ul>
+          </div>
         )}
         {error && <div className="command-error-message">{error}</div>}
       </div>

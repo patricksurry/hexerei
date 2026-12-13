@@ -6,7 +6,7 @@ import {
   type TerrainDef,
   vertexIdToHexPath,
 } from '@hexmap/canvas';
-import { type Feature, Hex, HexPath, type TerrainTypeDef } from '@hexmap/core';
+import { type Feature, Hex, HexPath, isValidTerrainKey, type TerrainTypeDef } from '@hexmap/core';
 import { useState } from 'react';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ColorPicker } from './ColorPicker';
@@ -17,7 +17,9 @@ import { TerrainSelect } from './TerrainSelect';
 import './Inspector.css';
 
 const buildDef = (def: TerrainDef): TerrainTypeDef => ({
-  type: def.type,
+  modifier: def.modifier,
+  path: def.path,
+  onesided: def.onesided,
   name: def.name !== def.key ? def.name : undefined,
   style: { color: def.color },
   properties: def.properties,
@@ -62,9 +64,7 @@ export const Inspector = ({
 
   const terrainUsageCount = (key: string, geometry: 'hex' | 'edge' | 'vertex'): number => {
     if (!model) return 0;
-    return model.features.filter(
-      (f) => f.geometryType === geometry && f.terrain === key
-    ).length;
+    return model.features.filter((f) => f.geometryType === geometry && f.terrain === key).length;
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -90,9 +90,8 @@ export const Inspector = ({
 
           return (
             <div key={key} style={{ display: 'contents' }}>
-              <div
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
                 className={`terrain-grid-cell ${isPaintActive ? 'paint-active' : ''}`}
                 onClick={() => onPaintActivate?.(isPaintActive ? null : key, geometry)}
                 onDoubleClick={(e) => {
@@ -118,7 +117,7 @@ export const Inspector = ({
                   orientation={model?.grid.orientation}
                 />
                 <span className="terrain-grid-label">{key}</span>
-              </div>
+              </button>
               {isExpanded && (
                 <div className="terrain-edit-form terrain-edit-form-grid">
                   <div className="inspector-row">
@@ -132,7 +131,7 @@ export const Inspector = ({
                       onKeyDown={handleInputKeyDown}
                       onBlur={(e) => {
                         const newKey = e.target.value.trim();
-                        if (newKey && newKey !== key) {
+                        if (newKey && newKey !== key && isValidTerrainKey(newKey)) {
                           dispatch?.({
                             type: 'deleteTerrainType',
                             geometry,
@@ -154,18 +153,18 @@ export const Inspector = ({
                     <select
                       id={`terrain-type-${key}`}
                       className="inspector-select"
-                      defaultValue={def.type || 'base'}
-                      key={`tt-${key}-${def.type}`}
+                      defaultValue={def.modifier ? 'modifier' : 'base'}
+                      key={`tt-${key}-${Boolean(def.modifier)}`}
                       onChange={(e) => {
-                        const newType = e.target.value as 'base' | 'modifier';
-                        if (newType !== def.type) {
+                        const isModifier = e.target.value === 'modifier';
+                        if (isModifier !== Boolean(def.modifier)) {
                           dispatch?.({
                             type: 'setTerrainType',
                             geometry,
                             key,
                             def: {
                               ...buildDef(def),
-                              type: newType,
+                              modifier: isModifier ? true : undefined,
                             },
                           });
                         }
@@ -176,7 +175,7 @@ export const Inspector = ({
                     </select>
                   </div>
                   <div className="inspector-row">
-                    <label>Color</label>
+                    <span className="inspector-label">Color</span>
                     <div className="inspector-color-row">
                       <ColorPicker
                         value={def.color}
@@ -218,8 +217,9 @@ export const Inspector = ({
                     </div>
                   </div>
                   <div className="inspector-row">
-                    <label>Name</label>
+                    <label htmlFor={`terrain-name-${key}`}>Name</label>
                     <input
+                      id={`terrain-name-${key}`}
                       type="text"
                       className="inspector-input"
                       defaultValue={def.name}
@@ -244,21 +244,15 @@ export const Inspector = ({
                       <input
                         id={`terrain-path-${key}`}
                         type="checkbox"
-                        checked={!!def.properties?.path}
+                        checked={Boolean(def.path)}
                         onChange={(e) => {
-                          const newProps = { ...(def.properties ?? {}) };
-                          if (e.target.checked) {
-                            newProps.path = true;
-                          } else {
-                            delete newProps.path;
-                          }
                           dispatch?.({
                             type: 'setTerrainType',
                             geometry,
                             key,
                             def: {
                               ...buildDef(def),
-                              properties: Object.keys(newProps).length > 0 ? newProps : undefined,
+                              path: e.target.checked ? true : undefined,
                             },
                           });
                         }}
@@ -267,20 +261,25 @@ export const Inspector = ({
                   )}
                   <div className="terrain-edit-actions">
                     <button
+                      type="button"
                       className="btn-secondary"
                       onClick={() => setExpandedTerrain(null)}
                     >
                       Close
                     </button>
                     <button
+                      type="button"
                       className="btn-danger"
                       onClick={() => {
                         const count = terrainUsageCount(key, geometry);
                         if (count > 0) {
-                          if (!window.confirm(
-                            `"${key}" is used by ${count} feature${count !== 1 ? 's' : ''}. ` +
-                            `Deleting will remove terrain from those features. Continue?`
-                          )) return;
+                          if (
+                            !window.confirm(
+                              `"${key}" is used by ${count} feature${count !== 1 ? 's' : ''}. ` +
+                                `Deleting will remove terrain from those features. Continue?`
+                            )
+                          )
+                            return;
                         }
                         dispatch?.({
                           type: 'deleteTerrainType',
@@ -300,6 +299,7 @@ export const Inspector = ({
         })}
       </div>
       <button
+        type="button"
         className="btn-secondary"
         style={{ marginTop: '12px', width: '100%' }}
         onClick={() => {
@@ -326,8 +326,9 @@ export const Inspector = ({
       <section className="inspector-section">
         <h3 className="inspector-section-header">MAP METADATA</h3>
         <div className="inspector-row">
-          <label>Title</label>
+          <label htmlFor="map-meta-title">Title</label>
           <input
+            id="map-meta-title"
             type="text"
             className="inspector-input"
             defaultValue={model.metadata.title || ''}
@@ -342,8 +343,9 @@ export const Inspector = ({
           />
         </div>
         <div className="inspector-row">
-          <label>Designer</label>
+          <label htmlFor="map-meta-designer">Designer</label>
           <input
+            id="map-meta-designer"
             type="text"
             className="inspector-input"
             defaultValue={model.metadata.designer || ''}
@@ -358,8 +360,9 @@ export const Inspector = ({
           />
         </div>
         <div className="inspector-row">
-          <label>Description</label>
+          <label htmlFor="map-meta-description">Description</label>
           <input
+            id="map-meta-description"
             type="text"
             className="inspector-input"
             defaultValue={model.metadata.description || ''}
@@ -376,22 +379,23 @@ export const Inspector = ({
       </section>
       <CollapsibleSection title="LAYOUT">
         <div className="inspector-row">
-          <label>Orientation</label>
+          <span className="inspector-label">Orientation</span>
           <OrientationPicker
             value={model.grid.orientation}
             onChange={(val) => dispatch?.({ type: 'setLayout', key: 'orientation', value: val })}
           />
         </div>
         <div className="inspector-row">
-          <label>Origin</label>
+          <span className="inspector-label">Origin</span>
           <OriginPicker
             value={(model.document.getLayout().origin as any) || 'top-left'}
             onChange={(val) => dispatch?.({ type: 'setLayout', key: 'origin', value: val })}
           />
         </div>
         <div className="inspector-row">
-          <label>Label Format</label>
+          <label htmlFor="map-layout-label-format">Label Format</label>
           <select
+            id="map-layout-label-format"
             className="inspector-input font-mono"
             value={model.grid.labelFormat}
             onChange={(e) => {
@@ -410,6 +414,7 @@ export const Inspector = ({
         <div className="terrain-tabs">
           {(['hex', 'edge', 'vertex'] as const).map((geo) => (
             <button
+              type="button"
               key={geo}
               className={`terrain-tab ${terrainTab === geo ? 'active' : ''} terrain-tab-${geo}`}
               onClick={() => setTerrainTab(geo)}
@@ -441,6 +446,7 @@ export const Inspector = ({
           </section>
           <div className="inspector-actions">
             <button
+              type="button"
               className="btn-danger"
               onClick={() => {
                 // Delete in reverse order to preserve indices
@@ -494,8 +500,9 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">FEATURE PROPERTIES</h3>
           <div className="inspector-row">
-            <label>Label</label>
+            <label htmlFor={`feature-label-${featureIndex}`}>Label</label>
             <input
+              id={`feature-label-${featureIndex}`}
               type="text"
               className="inspector-input"
               defaultValue={feature.label || ''}
@@ -505,7 +512,7 @@ export const Inspector = ({
             />
           </div>
           <div className="inspector-row">
-            <label>ID</label>
+            <span className="inspector-label">ID</span>
             {isAllFeature ? (
               <span className="font-mono">all</span>
             ) : (
@@ -520,7 +527,7 @@ export const Inspector = ({
             )}
           </div>
           <div className="inspector-row">
-            <label>Terrain</label>
+            <span className="inspector-label">Terrain</span>
             <TerrainSelect
               value={feature.terrain || ''}
               terrainDefs={model.terrainDefs(feature.geometryType)}
@@ -533,15 +540,19 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">GEOMETRY</h3>
           <div className="inspector-row">
-            <label>At</label>
+            <span className="inspector-label">At</span>
             <div style={{ flex: 1 }}>
               {isAllFeature ? (
                 atomCount !== null && atomCount > 20 ? (
                   <details className="inspector-at-details">
                     <summary className="font-mono inspector-at-readonly">
-                      @all ({atomCount} {feature.geometryType === 'hex'
-                        ? 'hexes' : feature.geometryType === 'edge'
-                        ? 'edges' : 'vertices'})
+                      @all ({atomCount}{' '}
+                      {feature.geometryType === 'hex'
+                        ? 'hexes'
+                        : feature.geometryType === 'edge'
+                          ? 'edges'
+                          : 'vertices'}
+                      )
                     </summary>
                     <span className="font-mono inspector-at-readonly">{expandedAt}</span>
                   </details>
@@ -586,8 +597,9 @@ export const Inspector = ({
             </div>
           </div>
           <div className="inspector-row">
-            <label>Elevation</label>
+            <label htmlFor={`feature-elevation-${featureIndex}`}>Elevation</label>
             <input
+              id={`feature-elevation-${featureIndex}`}
               type="number"
               className="inspector-input"
               defaultValue={feature.elevation ?? ''}
@@ -602,6 +614,7 @@ export const Inspector = ({
         </section>
         <div className="inspector-actions">
           <button
+            type="button"
             className="btn-secondary"
             onClick={() => {
               const { features } = model;
@@ -619,6 +632,7 @@ export const Inspector = ({
             Duplicate
           </button>
           <button
+            type="button"
             className="btn-danger"
             onClick={() => dispatch?.({ type: 'deleteFeature', index: featureIndex })}
           >
@@ -638,18 +652,18 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">COORDINATE</h3>
           <div className="inspector-row">
-            <label>Label</label>
+            <span className="inspector-label">Label</span>
             <span className="font-mono">{state.label}</span>
           </div>
         </section>
         <section className="inspector-section">
           <h3 className="inspector-section-header">TERRAIN</h3>
           <div className="inspector-row">
-            <label>Name</label>
+            <span className="inspector-label">Name</span>
             <span>{state.terrain}</span>
           </div>
           <div className="inspector-row">
-            <label>Color</label>
+            <span className="inspector-label">Color</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <div
                 style={{
@@ -670,6 +684,9 @@ export const Inspector = ({
               <li
                 key={f.index}
                 className="inspector-list-item clickable"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onSelectFeature?.(f.index);
+                }}
                 onClick={() => onSelectFeature?.(f.index)}
               >
                 {f.label || f.terrain} {f.isBase && '(Base)'}
@@ -688,6 +705,7 @@ export const Inspector = ({
         </CollapsibleSection>
         <div className="inspector-actions">
           <button
+            type="button"
             className="btn-secondary"
             style={{ marginTop: '12px', width: '100%' }}
             onClick={() => {
@@ -712,18 +730,18 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">BOUNDARY</h3>
           <div className="inspector-row">
-            <label>ID</label>
+            <span className="inspector-label">ID</span>
             <span className="font-mono text-xs">{boundaryId}</span>
           </div>
         </section>
         <section className="inspector-section">
           <h3 className="inspector-section-header">TERRAIN</h3>
           <div className="inspector-row">
-            <label>Name</label>
+            <span className="inspector-label">Name</span>
             <span>{terrain}</span>
           </div>
           <div className="inspector-row">
-            <label>Color</label>
+            <span className="inspector-label">Color</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <div
                 style={{
@@ -744,6 +762,9 @@ export const Inspector = ({
               <li
                 key={f.index}
                 className="inspector-list-item clickable"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onSelectFeature?.(f.index);
+                }}
                 onClick={() => onSelectFeature?.(f.index)}
               >
                 {f.label || f.terrain}
@@ -754,16 +775,17 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">ADJACENT HEXES</h3>
           <div className="inspector-row">
-            <label>Hex A</label>
+            <span className="inspector-label">Hex A</span>
             <span className="font-mono">{hexLabels[0]}</span>
           </div>
           <div className="inspector-row">
-            <label>Hex B</label>
+            <span className="inspector-label">Hex B</span>
             <span className="font-mono">{hexLabels[1] || 'VOID'}</span>
           </div>
         </section>
         <div className="inspector-actions">
           <button
+            type="button"
             className="btn-secondary"
             style={{ marginTop: '12px', width: '100%' }}
             onClick={() => {
@@ -802,18 +824,18 @@ export const Inspector = ({
         <section className="inspector-section">
           <h3 className="inspector-section-header">JUNCTION</h3>
           <div className="inspector-row">
-            <label>ID</label>
+            <span className="inspector-label">ID</span>
             <span className="font-mono text-xs">{vertexId}</span>
           </div>
         </section>
         <section className="inspector-section">
           <h3 className="inspector-section-header">TERRAIN</h3>
           <div className="inspector-row">
-            <label>Name</label>
+            <span className="inspector-label">Name</span>
             <span>{terrain}</span>
           </div>
           <div className="inspector-row">
-            <label>Color</label>
+            <span className="inspector-label">Color</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <div
                 style={{
@@ -834,6 +856,9 @@ export const Inspector = ({
               <li
                 key={f.index}
                 className="inspector-list-item clickable"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') onSelectFeature?.(f.index);
+                }}
                 onClick={() => onSelectFeature?.(f.index)}
               >
                 {f.label || f.terrain}
@@ -852,6 +877,7 @@ export const Inspector = ({
         </CollapsibleSection>
         <div className="inspector-actions">
           <button
+            type="button"
             className="btn-secondary"
             style={{ marginTop: '12px', width: '100%' }}
             onClick={() => {

@@ -3,7 +3,18 @@ import { describe, expect, test } from 'vitest';
 import { filterFeatures } from './filter-features';
 
 const mockFeatures: FeatureItem[] = [
-  { index: 0, terrain: 'clear', at: '@all', isBase: true, hexIds: [], edgeIds: [], vertexIds: [], geometryType: 'hex', tags: [], label: 'Base' },
+  {
+    index: 0,
+    terrain: 'clear',
+    at: '@all',
+    isBase: true,
+    hexIds: [],
+    edgeIds: [],
+    vertexIds: [],
+    geometryType: 'hex',
+    tags: [],
+    label: 'Base',
+  },
   {
     index: 1,
     terrain: 'forest',
