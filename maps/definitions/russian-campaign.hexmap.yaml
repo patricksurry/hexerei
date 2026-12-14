@@ -2,9 +2,9 @@ hexmap: "1.0"
 
 metadata:
   id: the-russian-campaign
-  version: "2.0"
+  version: "2.1"
   title: "The Russian Campaign"
-  description: "Strategic wargame of the Eastern Front, 1941-45 (Deluxe 5th Edition VLM extraction)."
+  description: "Strategic wargame of the Eastern Front, 1941-45 (Deluxe 5th Edition two-pass VLM extraction)."
   designer: "John Edwards"
   publisher: "Consim Press / GMT / Avalon Hill"
   date: "1974"
@@ -71,17 +71,25 @@ features:
     terrain: water
 
   # === Forests ===
-  - at: "1010 2206 2207 2208 2209 2210 2211 2212 2306 2307 2308 2317"
+  - at: "1010 1112 1116 1215 1315 1413 1414 1415 1513 1514 2018 2019"
     terrain: forest
-  - at: "2318 2406 2407 2408 2417 2508 2516 2608 2702 2708 2710 2801"
+  - at: "2020 2119 2212 2217 2317 2318 2406 2407 2408 2409 2417 2508"
     terrain: forest
-  - at: "2802 2808 2809 2810 2811 2812 2908 2909 3102 3104 3205 3206"
+  - at: "2509 2516 2608 2702 2708 2710 2801 2802 2808 2809 2810 2811"
     terrain: forest
-  - at: "3302 3304 3306 3307 3403 3407"
+  - at: "2812 2901 2908 2909 3102 3104 3204 3205 3206 3302 3304 3305"
+    terrain: forest
+  - at: "3306 3307 3403 3405 3407"
     terrain: forest
 
   # === Swamps ===
-  - at: "1321 1521 1522 1621 1623"
+  - at: "1117 1118 1119 1120 1121 1216 1217 1218 1219 1220 1221 1316"
+    terrain: swamp
+  - at: "1317 1318 1319 1320 1321 1417 1418 1419 1420 1517 1518 1519"
+    terrain: swamp
+  - at: "1520 1521 1522 1617 1618 1619 1620 1621 1623 1717 2206 2207"
+    terrain: swamp
+  - at: "2208 2209 2210 2211 2306 2307 2308"
     terrain: swamp
 
   # === Mountains ===
@@ -312,4 +320,100 @@ features:
   - at: "1840 - 1941 - 1942 - 2042 - 2142 - 2243"
     terrain: railroad
   - at: "3029 - 3030 - 3131 - 3132 - 3232 - 3332"
+    terrain: railroad
+  - at: "0105 - 0205 - 0305 - 0405 - 0505 - 0605 - 0705 - 0805 - 0905 - 1007 - 1108"
+    terrain: railroad
+  - at: "0305 - 0406 - 0508"
+    terrain: railroad
+  - at: "0508 - 0509 - 0510 - 0511 - 0612 - 0713 - 0812"
+    terrain: railroad
+  - at: "0812 - 0913 - 1014 - 1115"
+    terrain: railroad
+  - at: "0111 - 0211 - 0311 - 0411 - 0511 - 0611 - 0711"
+    terrain: railroad
+  - at: "0512 - 0612 - 0712 - 0812 - 0912 - 1012 - 1112 - 1212"
+    terrain: railroad
+  - at: "0615 - 0715 - 0815 - 0915 - 1015 - 1115 - 1215"
+    terrain: railroad
+  - at: "0120 - 0220 - 0320 - 0420 - 0520 - 0620 - 0720"
+    terrain: railroad
+  - at: "0919 - 1018 - 1117 - 1216"
+    terrain: railroad
+  - at: "1112 - 1212 - 1312 - 1412 - 1512 - 1612 - 1712 - 1812 - 1912"
+    terrain: railroad
+  - at: "1115 - 1215 - 1315 - 1415 - 1515 - 1615 - 1715 - 1815 - 1914 - 1913 - 1912"
+    terrain: railroad
+  - at: "1912 - 1913 - 1914 - 1915 - 2015"
+    terrain: railroad
+  - at: "2015 - 2115 - 2216 - 2317 - 2318"
+    terrain: railroad
+  - at: "2020 - 1920 - 1820 - 1720"
+    terrain: railroad
+  - at: "1310 - 1210 - 1110"
+    terrain: railroad
+  - at: "1706 - 1806 - 1906 - 2006 - 2105 - 2205 - 2305"
+    terrain: railroad
+  - at: "2002 - 2102 - 2202 - 2302"
+    terrain: railroad
+  - at: "2405 - 2406 - 2407 - 2408 - 2509 - 2510 - 2511 - 2512 - 2513 - 2514 - 2615"
+    terrain: railroad
+  - at: "2615 - 2616 - 2617 - 2518"
+    terrain: railroad
+  - at: "2518 - 2519 - 2520 - 2521"
+    terrain: railroad
+  - at: "2518 - 2618 - 2718 - 2818 - 2918 - 3018 - 3118 - 3218 - 3318 - 3321"
+    terrain: railroad
+  - at: "2405 - 2305 - 2205"
+    terrain: railroad
+  - at: "2405 - 2304 - 2203"
+    terrain: railroad
+  - at: "2901 - 2802 - 2703 - 2604 - 2505 - 2406"
+    terrain: railroad
+  - at: "3303 - 3204 - 3305 - 3206 - 3307 - 3208 - 3309 - 3210 - 3311 - 3312 - 3321"
+    terrain: railroad
+  - at: "0128 - 0228 - 0328 - 0428 - 0529 - 0629 - 0729 - 0728 - 0827 - 0826 - 0825 - 0824 - 0923 - 0822 - 0921"
+    terrain: railroad
+  - at: "0328 - 0329 - 0230 - 0231 - 0132 - 0133"
+    terrain: railroad
+  - at: "1030 - 1129 - 1128 - 1127 - 1126 - 1225 - 1124 - 1123 - 1022 - 1021"
+    terrain: railroad
+  - at: "1124 - 1224"
+    terrain: railroad
+  - at: "1221 - 1222"
+    terrain: railroad
+  - at: "1523 - 1623 - 1723 - 1823 - 1923 - 2023 - 2124"
+    terrain: railroad
+  - at: "1523 - 1424 - 1324 - 1224 - 1124"
+    terrain: railroad
+  - at: "2124 - 2125 - 2026 - 2027"
+    terrain: railroad
+  - at: "1923 - 1922 - 2021 - 2020"
+    terrain: railroad
+  - at: "2035 - 2135 - 2235 - 2335 - 2435"
+    terrain: railroad
+  - at: "2035 - 1934 - 1933 - 1832"
+    terrain: railroad
+  - at: "2035 - 1936 - 1937 - 1839 - 1840"
+    terrain: railroad
+  - at: "1840 - 1941 - 2042 - 2143"
+    terrain: railroad
+  - at: "3321 - 3221 - 3121 - 3020"
+    terrain: railroad
+  - at: "3321 - 3421"
+    terrain: railroad
+  - at: "3024 - 3124 - 3224 - 3324"
+    terrain: railroad
+  - at: "3024 - 2924 - 2923 - 2822 - 2821"
+    terrain: railroad
+  - at: "2621 - 2622 - 2623 - 2624 - 2625 - 2526 - 2527"
+    terrain: railroad
+  - at: "2527 - 2428 - 2429 - 2330 - 2331 - 2232"
+    terrain: railroad
+  - at: "2521 - 2422 - 2322 - 2222"
+    terrain: railroad
+  - at: "2735 - 2635 - 2535 - 2435 - 2335 - 2235"
+    terrain: railroad
+  - at: "2942 - 2842 - 2742"
+    terrain: railroad
+  - at: "3132 - 3232 - 3332"
     terrain: railroad
