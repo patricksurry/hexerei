@@ -144,8 +144,19 @@ export interface TerrainTexture {
   opacity?: number;
 }
 
-/** Vector patterns that can be laid over a wash, drawn in the recipe's stroke color. */
-export type FillPattern = 'hatch' | 'cross-hatch' | 'marsh';
+/** Vector patterns that can be laid over a wash. */
+export type FillPattern =
+  | 'hatch'
+  | 'cross-hatch'
+  | 'marsh'
+  | 'canopy'
+  | 'waves'
+  | 'contours'
+  | 'hachures'
+  | 'stipple';
+
+/** The edge of an area: a natural curve, a woodline of tree crowns, or a fortified perimeter. */
+export type OutlineMode = 'smooth' | 'scalloped' | 'castellated';
 
 /** Symbols scattered across a region. */
 export type ScatterGlyph = 'canopy' | 'shaded-canopy' | 'conifer' | 'reed' | 'peak';
@@ -181,13 +192,17 @@ export interface TerrainVisualRecipe {
   strokeDash?: number[];
   /** Opacity of the fill of areas and symbols, and of the stroke of lines. */
   opacity?: number;
+  /** Opacity of the outline of areas. */
+  strokeOpacity?: number;
   /** Strokes drawn beneath the main stroke (casings, banks), bottom first. */
   under?: StrokeLayer[];
   /** Strokes drawn on top of the main stroke (road surfaces, glints). */
   over?: StrokeLayer[];
-  /** Let pigment bleed unevenly across the edges of areas and `under` strokes. */
+  /** Let pigment bleed unevenly across the edges of areas and lines. */
   bleed?: boolean;
   pattern?: FillPattern;
+  /** Ink of the pattern; defaults to the recipe's stroke. */
+  patternStroke?: string;
   texture?: TerrainTexture;
   /** Relative density of region-wide scatter (trees, reeds), 0..1. */
   scatterDensity?: number;
@@ -195,8 +210,8 @@ export interface TerrainVisualRecipe {
   /** Fill tones that scattered glyphs vary between. */
   glyphFills?: string[];
   glyphStroke?: string;
-  /** Draw the region outline as overlapping crown arcs. */
-  scalloped?: boolean;
+  /** Shape of the edge of areas (default 'smooth'). Scallops are left out below tactical detail. */
+  outline?: OutlineMode;
   sleepers?: SleeperStyle;
   /** A river or other watercourse: drawn beneath roads, with its name alongside. */
   waterway?: boolean;
@@ -244,15 +259,27 @@ export interface StylePack {
     neatline?: NeatlineStyle;
   };
 
-  /** Organic geometry knobs; amplitudes are fractions of hexSize. */
+  /**
+   * Organic geometry knobs; amplitudes are fractions of hexSize. Relaxation and meander are base
+   * values, which vary from hex to hex and from edge to edge.
+   */
   geometry: {
     regionNoiseLowAmp: number;
     regionNoiseMedAmp: number;
     regionSmoothing: number;
     hexPathRelaxation: number;
     hexPathEdgeMargin: number;
+    /** Furthest roads and railroads wander to either side of their smoothest course (default 0). */
+    hexPathMeanderAmp?: number;
     riverRelaxation: number;
     riverMeanderAmp: number;
+    /** Furthest a settlement may lie off the center of its hex (default 0, at most 0.2). */
+    pointJitter?: number;
+    /**
+     * Run roads and railroads exactly through the settlements on their way (default true). If
+     * false they may pass beside them, except where several lines meet in the same hex.
+     */
+    pinSettlements?: boolean;
   };
 
   terrain: Record<string, TerrainVisualRecipe>;

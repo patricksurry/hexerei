@@ -1,3 +1,4 @@
+import { jitterPoint } from './organic-geometry.js';
 import { boundsOf } from './polygon.js';
 import { SvgDefs } from './svg-defs.js';
 import { bindTerrain, type TerrainBinder } from './terrain-binding.js';
@@ -5,6 +6,7 @@ import type {
   Point,
   RenderGraph,
   RenderOptions,
+  RenderPointFeature,
   ResolvedDetailLevel,
   StylePack,
   WorldRect,
@@ -94,6 +96,8 @@ function intersects(a: WorldRect, b: WorldRect): boolean {
 /** Everything the layers of one SVG have in common. */
 export interface RenderContext {
   graph: RenderGraph;
+  /** The point features of the graph, with settlements where this style draws them. */
+  points: RenderPointFeature[];
   style: StylePack;
   hexSize: number;
   seed: number;
@@ -112,6 +116,20 @@ export interface RenderContext {
   isVisible(...points: Point[]): boolean;
 }
 
+/** Moves settlements slightly off the center of their hexes; all in one hex move together. */
+function placeSettlements(
+  { points, hexSize }: RenderGraph,
+  { geometry }: StylePack,
+  seed: number
+): RenderPointFeature[] {
+  const options = { hexSize, jitter: geometry.pointJitter ?? 0, seed };
+  return points.map((point) =>
+    point.kind === 'settlement'
+      ? { ...point, position: jitterPoint(point.position, point.locationId, options) }
+      : point
+  );
+}
+
 export function createRenderContext(
   graph: RenderGraph,
   style: StylePack,
@@ -124,12 +142,14 @@ export function createRenderContext(
   const sheet = { ...margins, minY: margins.minY - headerHeight };
   const view = options.viewRect ?? sheet;
   const paintArea = grow(view, BLEED_MARGIN * hexSize);
+  const seed = options.seed ?? style.seed ?? 0;
 
   return {
     graph,
+    points: placeSettlements(graph, style, seed),
     style,
     hexSize,
-    seed: options.seed ?? style.seed ?? 0,
+    seed,
     detail: DETAIL_SETTINGS[resolveDetailLevel(options, hexSize)],
     recipeFor: bindTerrain(graph, style, options),
     defs: new SvgDefs(style.id),

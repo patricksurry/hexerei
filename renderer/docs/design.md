@@ -1,6 +1,6 @@
 # `@hexmap/renderer` Design Document
 
-**Status:** Implemented (v1.2 — Phases 2.1–2.4 complete)  
+**Status:** Implemented (v1.3 — Phases 2.1–2.4 complete; 2.5 awaiting visual review)  
 **Date:** 2026-12-13  
 **Package:** `renderer/` (`@hexmap/renderer`)  
 **Related:** [docs/ROADMAP.md](../../docs/ROADMAP.md), [maps/images/STYLE-REFERENCES.md](../../maps/images/STYLE-REFERENCES.md)
@@ -227,6 +227,9 @@ export interface StylePack {
     hexPathEdgeMargin: number;     // vertex avoidance clamp t in [m, 1-m], default 0.22
     riverRelaxation: number;       // 0..1 vertex relaxation
     riverMeanderAmp: number;       // fraction of hexSize (e.g. 0.16)
+    hexPathMeanderAmp?: number;    // fraction of hexSize (e.g. 0.09), default 0
+    pointJitter?: number;          // fraction of hexSize (e.g. 0.1), default 0, at most 0.2
+    pinSettlements?: boolean;      // run roads and rails exactly through settlements, default true
   };
 
   terrain: Record<string, TerrainVisualRecipe>; // colors, fill style, scatter density, optional texture
@@ -349,12 +352,24 @@ export { STYLE_PACKS, watercolorStyle, topographicStyle, classicStyle };
 
 ---
 
-## 8. Phase 2.5: Visual Polish Backlog (Post-Preview Review)
+## 8. Phase 2.5: Visual Polish (Post-Preview Review) — Implemented, Awaiting Visual Review
 
-Feedback from reviewing the first `Battle for Moscow` renders to tackle next:
+Feedback from reviewing the first `Battle for Moscow` renders:
 
 1. **Jittered point centers + occupied-hex path anchoring:** Deterministically jitter settlement/fort/point-feature centers slightly off the exact geometric hex center, and route hex paths (roads, railroads) through that jittered center whenever a hex contains a settlement/point feature (not just at rail junctions).
 2. **Per-hex / per-edge parameter variation:** Modulate meander and path relaxation amplitudes per hex/edge (seeded noise around the style pack's base value) to break up symmetric, overly uniform curves.
 3. **Softer, style-authentic region & river edges:** Reduce conspicuous hard dark outlines—especially in `watercolor`, try either no outline, a slightly more opaque pigment-pooling edge in the same hue as the fill, or a very light ink contour that the watercolor wash bleeds outside of.
 4. **Expressive fortification boundaries:** Replace plain dashed grey blobs with a more cartographic treatment (e.g., randomized castellated / crenellated trench perimeter or earthwork hachure ticks).
 5. **More distinct terrain texture fills:** Increase contrast and pattern diversity between terrain fills so each terrain reads unmistakably at a glance.
+
+**As built:**
+
+1. **Anchors.** `jitterPoint` moves a settlement by 50–100% of `geometry.pointJitter` (at most 0.2 R), keyed on `(seed, locationId)`; upward moves are halved to stay clear of the coordinates. `RenderContext.points` holds the resulting positions, while the `RenderGraph` stays independent of style. `HexPathOptions.pinnedAnchors` takes exact points by hex ID and overrides `pinnedHexIds`, which still pins hex centers.
+   - Setup badges and vertex features are not jittered. A badge sharing a hex with a settlement moves along with it.
+   - Rail junctions without a settlement stay pinned at the exact hex center.
+   - Waterways traced hex by hex are not drawn to settlements, because towns lie beside rivers.
+   - `pinSettlements: false` releases through lines, except at junctions.
+2. **Variation.** Each hex, edge and vertex scales its relaxation and meander by a seeded factor in [0.55, 1.45]. The result is capped at the knob's documented limit, so all invariants hold as before. Pinned hexes keep their full freedom, which they need to pass the anchor smoothly. Relaxation has nothing to vary on a run that is straight already, so hex paths gained a meander of their own (`geometry.hexPathMeanderAmp`, `HexPathOptions.meander`, default 0).
+3. **Edges.** Watercolor areas have no `stroke`; two translucent `under` strokes in the hue of the fill imitate pooled pigment. `bleed` now applies to all strokes of a line, so the washes of a river shift together. The other packs use thinner outlines with `strokeOpacity`.
+4. **Fortifications.** `outline: 'smooth' | 'scalloped' | 'castellated'` replaces `scalloped` in `TerrainVisualRecipe`; `RegionOptions` accepts both. Merlons vary in width and height, with an occasional bastion, and stay within the same corridor as other outlines. They carry meaning, so they are drawn at every level of detail.
+5. **Patterns.** Added `canopy`, `waves`, `contours`, `hachures` and `stipple`, and redrew `marsh` as tufts of reeds. In every pack, each landscape terrain has a pattern and fill of its own. `patternStroke` sets the ink of a pattern independently of the outline.

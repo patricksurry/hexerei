@@ -189,7 +189,7 @@ function solveAreas(ctx: RenderContext): TerrainArea[] {
         smoothing: regionSmoothing,
         lowAmplitude: regionNoiseLowAmp,
         mediumAmplitude: regionNoiseMedAmp,
-        scalloped: recipe.scalloped && detail.fine,
+        outline: recipe.outline === 'scalloped' && !detail.fine ? 'smooth' : recipe.outline,
       })
     );
     areas.push({ terrain, modifier: regions[0].modifier, recipe, outlines });
@@ -198,10 +198,10 @@ function solveAreas(ctx: RenderContext): TerrainArea[] {
 }
 
 function patternFill(recipe: TerrainVisualRecipe, ctx: RenderContext): string | undefined {
-  const { pattern, stroke = ctx.style.typography.labelColor } = recipe;
+  const { pattern, stroke = ctx.style.typography.labelColor, patternStroke = stroke } = recipe;
   if (!pattern) return undefined;
-  return ctx.defs.reference(`${pattern}-${stroke}`, (id) =>
-    vectorPattern(id, pattern, stroke, ctx.hexSize)
+  return ctx.defs.reference(`${pattern}-${patternStroke}`, (id) =>
+    vectorPattern(id, pattern, patternStroke, ctx.hexSize)
   );
 }
 
@@ -215,7 +215,12 @@ function renderArea({ terrain, recipe, outlines }: TerrainArea, ctx: RenderConte
   const tiles =
     texture &&
     defs.reference(`texture-${terrain}`, (id) => texturePattern(id, texture, 2 * hexSize));
-  const outline = { stroke, width: strokeWidth ?? DEFAULT_OUTLINE_WIDTH, dash: strokeDash };
+  const outline: StrokeLayer = {
+    stroke,
+    width: strokeWidth ?? DEFAULT_OUTLINE_WIDTH,
+    dash: strokeDash,
+    opacity: recipe.strokeOpacity,
+  };
   const content = join(
     fill && element('path', { ...shape, fill, opacity }),
     strokeLayers(d, recipe.under, recipe, ctx),
@@ -300,22 +305,39 @@ function solveEdgeLines(ctx: RenderContext): TerrainLine[] {
   }));
 }
 
+/** Where settlements are drawn, by hex ID. */
+function settlementPositions({ points }: RenderContext): Map<string, Point> {
+  const settlements = points.filter(({ kind }) => kind === 'settlement');
+  return new Map(settlements.map(({ locationId, position }) => [locationId, position]));
+}
+
 function solvePathLines(ctx: RenderContext): TerrainLine[] {
-  const { graph, style, hexSize } = ctx;
-  const { hexPathRelaxation, hexPathEdgeMargin } = style.geometry;
+  const { graph, style, hexSize, seed } = ctx;
+  const { hexPathRelaxation, hexPathEdgeMargin, hexPathMeanderAmp } = style.geometry;
+  const { pinSettlements = true } = style.geometry;
   const pinnedHexIds = findJunctions(graph.hexPaths);
-  return withoutSharedTrack(graph.hexPaths).map((path) => ({
-    terrain: path.terrain,
+  const pinnedAnchors = new Map(
+    [...settlementPositions(ctx)].filter(([hexId]) => pinSettlements || pinnedHexIds.has(hexId))
+  );
+  return withoutSharedTrack(graph.hexPaths).map((path) => {
     // Edge terrain, such as a river, may also be traced hex by hex.
-    recipe: ctx.recipeFor(path.terrain, ['hex', 'edge']),
-    labels: path.label ? [path.label] : [],
-    curve: solveHexPath(path, {
-      hexSize,
-      relaxation: hexPathRelaxation,
-      edgeMargin: hexPathEdgeMargin,
-      pinnedHexIds,
-    }),
-  }));
+    const recipe = ctx.recipeFor(path.terrain, ['hex', 'edge']);
+    return {
+      terrain: path.terrain,
+      recipe,
+      labels: path.label ? [path.label] : [],
+      curve: solveHexPath(path, {
+        hexSize,
+        seed,
+        relaxation: hexPathRelaxation,
+        meander: hexPathMeanderAmp,
+        edgeMargin: hexPathEdgeMargin,
+        pinnedHexIds,
+        // Roads lead to towns, but towns lie beside rivers.
+        pinnedAnchors: recipe.waterway ? undefined : pinnedAnchors,
+      }),
+    };
+  });
 }
 
 function sleeperPath(curves: OrganicCurve[], spacing: number, length: number): string {
@@ -338,8 +360,8 @@ function renderLineGroup(lines: TerrainLine[], ctx: RenderContext): string {
   const { stroke = recipe.fill, strokeWidth = DEFAULT_LINE_WIDTH, sleepers, opacity } = recipe;
   const curves = lines.map(({ curve }) => curve);
   const d = curves.map((curve) => curve.d).join('');
-  return join(
-    bleed(strokeLayers(d, recipe.under, recipe, ctx), recipe, ctx),
+  const content = join(
+    strokeLayers(d, recipe.under, recipe, ctx),
     strokePath(d, { stroke, width: strokeWidth, dash: recipe.strokeDash, opacity }, ctx),
     sleepers &&
       detail.fine &&
@@ -350,6 +372,7 @@ function renderLineGroup(lines: TerrainLine[], ctx: RenderContext): string {
       }),
     strokeLayers(d, recipe.over, recipe, ctx)
   );
+  return bleed(content, recipe, ctx);
 }
 
 function renderLines(lines: TerrainLine[], ctx: RenderContext): string {
@@ -377,9 +400,7 @@ function pointRecipe({ kind, terrain }: RenderPointFeature, ctx: RenderContext) 
 }
 
 function visiblePoints(ctx: RenderContext, ...kinds: PointFeatureKind[]): RenderPointFeature[] {
-  return ctx.graph.points.filter(
-    ({ kind, position }) => kinds.includes(kind) && ctx.isVisible(position)
-  );
+  return ctx.points.filter(({ kind, position }) => kinds.includes(kind) && ctx.isVisible(position));
 }
 
 /** A symbol that the recipe calls for, or a plain disc where its parts would be too small. */
@@ -395,20 +416,21 @@ function renderSymbol(
   return pointSymbol(symbol, recipe, position, ctx.hexSize, seed);
 }
 
-/** Where a badge goes in a hex whose center is taken, as fractions of hexSize. */
+/** Where a badge goes relative to a settlement in the same hex, as fractions of hexSize. */
 const BADGE_ASIDE: Point = { x: 0.44, y: -0.34 };
 
 function renderBadges(ctx: RenderContext): string {
   if (!ctx.detail.badges) return '';
-  const { graph, hexSize } = ctx;
-  const settled = new Set(
-    graph.points.filter(({ kind }) => kind === 'settlement').map(({ locationId }) => locationId)
-  );
+  const { hexSize } = ctx;
+  const settlements = settlementPositions(ctx);
   return visiblePoints(ctx, 'badge')
     .map((badge) => {
-      const { x, y } = badge.position;
-      const aside = { x: x + BADGE_ASIDE.x * hexSize, y: y + BADGE_ASIDE.y * hexSize };
-      return renderSymbol(badge, ctx, settled.has(badge.locationId) ? aside : undefined);
+      const town = settlements.get(badge.locationId);
+      const aside = town && {
+        x: town.x + BADGE_ASIDE.x * hexSize,
+        y: town.y + BADGE_ASIDE.y * hexSize,
+      };
+      return renderSymbol(badge, ctx, aside);
     })
     .join('');
 }
@@ -423,8 +445,8 @@ function renderFootprint(
   const cell = ctx.graph.hexes.find(({ id }) => id === locationId);
   if (!(fill && cell)) return '';
   const outer = cell.corners.map(({ x, y }) => ({
-    x: position.x + (x - position.x) * FOOTPRINT_SCALE,
-    y: position.y + (y - position.y) * FOOTPRINT_SCALE,
+    x: position.x + (x - cell.center.x) * FOOTPRINT_SCALE,
+    y: position.y + (y - cell.center.y) * FOOTPRINT_SCALE,
   }));
   const { d } = buildOrganicRegionPath(
     { outer, holes: [] },
@@ -628,8 +650,8 @@ function renderPlaceLabels(ctx: RenderContext): string {
 /** Names each watercourse once, along the stretch that has most room for it. */
 function renderWaterLabels(lines: TerrainLine[], ctx: RenderContext): string {
   if (!ctx.detail.waterLabels) return '';
-  const { graph, style, hexSize, isVisible } = ctx;
-  const obstacles = graph.points
+  const { points, style, hexSize, isVisible } = ctx;
+  const obstacles = points
     .filter(({ kind }) => kind === 'settlement')
     .flatMap((feature) => [feature.position, placeLabelPosition(feature, ctx)]);
   const best = new Map<string, CurveLabel>();

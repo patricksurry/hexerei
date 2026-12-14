@@ -37,6 +37,7 @@ export type {
   FillPattern,
   GridMode,
   NeatlineStyle,
+  OutlineMode,
   Point,
   PointFeatureKind,
   PointSymbol,

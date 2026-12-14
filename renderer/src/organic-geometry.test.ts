@@ -2,6 +2,9 @@ import { Hex } from '@hexmap/core';
 import { describe, expect, it } from 'vitest';
 import {
   buildOrganicRegionPath,
+  jitterPoint,
+  type OrganicHexPath,
+  type RegionOptions,
   samplePolyline,
   scatterAcrossRegions,
   solveEdgeChain,
@@ -10,7 +13,7 @@ import {
 import { nearestOnRing, pointInRings } from './polygon.js';
 import { buildRenderGraph } from './render-graph.js';
 import { distance, graphOf, loadBattleForMoscow, SIZE } from './test-fixtures.js';
-import type { Point, RenderEdgeChain, RenderHexPath, RenderRegion } from './types.js';
+import type { OutlineMode, Point, RenderEdgeChain, RenderHexPath, RenderRegion } from './types.js';
 
 const EPSILON = 1e-6;
 const battleForMoscow = buildRenderGraph(loadBattleForMoscow(), { hexSize: SIZE });
@@ -152,9 +155,22 @@ describe('solveHexPath', () => {
   });
 });
 
+const distanceToCurve = (p: Point, points: Point[]) =>
+  Math.min(...points.map((q, i) => nearestOnRing(p, [q, points[i + 1] ?? q]).distance));
+
+/** Crosses each hexside with t in [0.22, 0.78], and stays clear of all vertices. */
+function expectWithinMargins({ crossings, points }: OrganicHexPath, path: RenderHexPath): void {
+  for (const { t } of crossings) {
+    expect(t).toBeGreaterThanOrEqual(0.22 - EPSILON);
+    expect(t).toBeLessThanOrEqual(0.78 + EPSILON);
+  }
+  const vertices = path.crossings.flatMap(({ a, b }) => [a, b]);
+  for (const p of points) {
+    for (const v of vertices) expect(distance(p, v)).toBeGreaterThan(0.12 * SIZE);
+  }
+}
+
 describe('solveHexPath with pinned hexes', () => {
-  const distanceToCurve = (p: Point, points: Point[]) =>
-    Math.min(...points.map((q, i) => nearestOnRing(p, [q, points[i + 1] ?? q]).distance));
   const allPinned = (path: RenderHexPath) => new Set(path.hexIds);
 
   it('lets a bend drift off its hex center unless that hex is pinned', () => {
@@ -173,14 +189,7 @@ describe('solveHexPath with pinned hexes', () => {
     for (const center of path.centers) {
       expect(distanceToCurve(center, solved.points)).toBeLessThan(EPSILON);
     }
-    for (const { t } of solved.crossings) {
-      expect(t).toBeGreaterThanOrEqual(0.22 - EPSILON);
-      expect(t).toBeLessThanOrEqual(0.78 + EPSILON);
-    }
-    const vertices = path.crossings.flatMap(({ a, b }) => [a, b]);
-    for (const p of solved.points) {
-      for (const v of vertices) expect(distance(p, v)).toBeGreaterThan(0.12 * SIZE);
-    }
+    expectWithinMargins(solved, path);
     expect(solved.d).not.toMatch(/NaN|undefined/);
   });
 
@@ -214,6 +223,199 @@ describe('solveHexPath with pinned hexes', () => {
         const { points } = solveHexPath(path, { hexSize: SIZE, pinnedHexIds });
         expect(distanceToCurve(center, points)).toBeLessThan(EPSILON);
       }
+    }
+  });
+});
+
+// --- Point jitter -----------------------------------------------------------
+
+describe('jitterPoint', () => {
+  const origin = { x: 100, y: 200 };
+  const ids = Array.from({ length: 300 }, (_, i) => `${i},${-i},0`);
+  const offsetsAt = (jitter: number, seed = 0) =>
+    ids.map((id) => {
+      const { x, y } = jitterPoint(origin, id, { hexSize: SIZE, jitter, seed });
+      return { x: (x - origin.x) / SIZE, y: (y - origin.y) / SIZE };
+    });
+  const reach = ({ x, y }: Point) => Math.hypot(x, y);
+
+  it('is deterministic by seed and location', () => {
+    expect(offsetsAt(0.14)).toEqual(offsetsAt(0.14));
+    expect(offsetsAt(0.14, 1)).not.toEqual(offsetsAt(0.14, 2));
+    expect(new Set(offsetsAt(0.14).map(({ x }) => x)).size).toBe(ids.length);
+  });
+
+  it('moves every point noticeably, but never further than the jitter', () => {
+    for (const offset of offsetsAt(0.14)) {
+      expect(reach(offset)).toBeLessThanOrEqual(0.14 + EPSILON);
+      expect(reach(offset)).toBeGreaterThan(0.03);
+    }
+  });
+
+  it('spreads points to all sides, but less toward the coordinates at the top', () => {
+    const offsets = offsetsAt(0.14);
+    expect(Math.min(...offsets.map(({ x }) => x))).toBeLessThan(-0.1);
+    expect(Math.max(...offsets.map(({ x }) => x))).toBeGreaterThan(0.1);
+    expect(Math.max(...offsets.map(({ y }) => y))).toBeGreaterThan(0.1);
+    const highest = Math.min(...offsets.map(({ y }) => y));
+    expect(highest).toBeLessThan(-0.03);
+    expect(highest).toBeGreaterThanOrEqual(-0.07 - EPSILON);
+  });
+
+  it('stays well inside the hex however large the jitter', () => {
+    for (const offset of offsetsAt(5)) expect(reach(offset)).toBeLessThanOrEqual(0.2 + EPSILON);
+  });
+
+  it('leaves points alone without jitter', () => {
+    expect(jitterPoint(origin, 'a', { hexSize: SIZE, jitter: 0 })).toEqual(origin);
+    expect(jitterPoint(origin, 'a', { hexSize: SIZE, jitter: -1 })).toEqual(origin);
+  });
+});
+
+describe('solveHexPath with pinned anchors', () => {
+  const anchorsOf = (path: RenderHexPath, seed: number) =>
+    new Map(
+      path.hexIds.map((id, i) => [
+        id,
+        jitterPoint(path.centers[i], id, { hexSize: SIZE, jitter: 0.2, seed }),
+      ])
+    );
+
+  it.each(pathCases)('runs exactly through every anchor, within bounds: %s', (_name, path) => {
+    for (const seed of [1, 2, 3]) {
+      const pinnedAnchors = anchorsOf(path, seed);
+      const solved = solveHexPath(path, { hexSize: SIZE, pinnedAnchors });
+      for (const anchor of pinnedAnchors.values()) {
+        expect(distanceToCurve(anchor, solved.points)).toBeLessThan(EPSILON);
+      }
+      expectWithinMargins(solved, path);
+    }
+  });
+
+  it('starts and ends at the anchors of its end hexes', () => {
+    const path = roadOf('0101 - 0303');
+    const anchors = anchorsOf(path, 4);
+    const { points } = solveHexPath(path, { hexSize: SIZE, pinnedAnchors: anchors });
+    expect(points[0]).toEqual(anchors.get(path.hexIds[0]));
+    expect(points[points.length - 1]).toEqual(anchors.get(path.hexIds[path.hexIds.length - 1]));
+  });
+
+  it('holds a tight edge margin even where the anchors pull away from it', () => {
+    const path = roadOf('0301 - 0305');
+    const pinnedAnchors = new Map(
+      path.hexIds.map((id, i) => [id, { x: path.centers[i].x + 0.2 * SIZE, y: path.centers[i].y }])
+    );
+    const solved = solveHexPath(path, { hexSize: SIZE, edgeMargin: 0.45, pinnedAnchors });
+    for (const { t } of solved.crossings) {
+      expect(Math.abs(t - 0.5)).toBeLessThanOrEqual(0.05 + EPSILON);
+    }
+    for (const anchor of pinnedAnchors.values()) {
+      expect(distanceToCurve(anchor, solved.points)).toBeLessThan(EPSILON);
+    }
+  });
+
+  it('treats an anchor at the center just like a pinned hex', () => {
+    const path = roadOf('0101 - 0104 - 0202 - 0505');
+    const pinnedAnchors = new Map(path.hexIds.map((id, i) => [id, path.centers[i]]));
+    expect(solveHexPath(path, { hexSize: SIZE, pinnedAnchors })).toEqual(
+      solveHexPath(path, { hexSize: SIZE, pinnedHexIds: new Set(path.hexIds) })
+    );
+  });
+
+  it('prefers the anchor of a hex that is also pinned', () => {
+    const path = roadOf('0101 - 0303');
+    const pinnedAnchors = anchorsOf(path, 5);
+    expect(
+      solveHexPath(path, { hexSize: SIZE, pinnedAnchors, pinnedHexIds: new Set(path.hexIds) })
+    ).toEqual(solveHexPath(path, { hexSize: SIZE, pinnedAnchors }));
+  });
+
+  it('passes a single anchor smoothly on a straight run', () => {
+    const path = roadOf('0301 - 0305');
+    const center = path.centers[2];
+    const pinnedAnchors = new Map([[path.hexIds[2], { x: center.x + 0.14 * SIZE, y: center.y }]]);
+    const { points } = solveHexPath(path, { hexSize: SIZE, pinnedAnchors });
+    expect(maxTurn(points)).toBeLessThan(0.15);
+  });
+});
+
+describe('solveHexPath with seeded variation', () => {
+  const straight = roadOf('0301 - 0305');
+
+  it('limits the relaxation of each hex to a different degree, by seed', () => {
+    const solve = (seed: number, relaxation: number) =>
+      solveHexPath(roadOf('0101 - 0501'), { hexSize: SIZE, relaxation, seed });
+    expect(solve(1, 0.4)).toEqual(solve(1, 0.4));
+    expect(solve(1, 0.4)).not.toEqual(solve(2, 0.4));
+    expect(solve(1, 0)).toEqual(solve(2, 0));
+  });
+
+  it('keeps straight runs straight unless asked to meander', () => {
+    const { points } = solveHexPath(straight, { hexSize: SIZE, seed: 1 });
+    expect(maxTurn(points)).toBeLessThan(EPSILON);
+  });
+
+  it('meanders unevenly along a straight run, deterministically by seed', () => {
+    const shifts = (seed: number) =>
+      solveHexPath(straight, { hexSize: SIZE, meander: 0.12, seed }).crossings.map(
+        (c) => c.t - 0.5
+      );
+    expect(shifts(1)).toEqual(shifts(1));
+    expect(shifts(1)).not.toEqual(shifts(2));
+    const sizes = shifts(1).map(Math.abs);
+    expect(Math.max(...sizes)).toBeGreaterThan(0.02);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(0.12);
+    expect(new Set(sizes.map((size) => size.toFixed(4))).size).toBe(sizes.length);
+  });
+
+  it.each(pathCases)('keeps every invariant however strongly it meanders: %s', (_name, path) => {
+    for (const seed of [1, 2, 3]) {
+      const pinnedIds = path.hexIds.filter((_, i) => i % 3 === 0);
+      const pinnedAnchors = new Map(
+        pinnedIds.map((id) => {
+          const center = path.centers[path.hexIds.indexOf(id)];
+          return [id, jitterPoint(center, id, { hexSize: SIZE, jitter: 0.14, seed })];
+        })
+      );
+      const solved = solveHexPath(path, { hexSize: SIZE, meander: 0.4, seed, pinnedAnchors });
+      expectWithinMargins(solved, path);
+      for (const anchor of pinnedAnchors.values()) {
+        expect(distanceToCurve(anchor, solved.points)).toBeLessThan(EPSILON);
+      }
+    }
+  });
+
+  it.each(
+    battleForMoscow.hexPaths.map((path) => [path.id, path] as const)
+  )('takes Moscow line %s through its jittered towns without kinks', (_id, path) => {
+    const towns = battleForMoscow.points.filter(({ kind }) => kind === 'settlement');
+    for (const seed of [7, 11, 23]) {
+      const pinnedAnchors = new Map(
+        towns.map(({ locationId, position }) => [
+          locationId,
+          jitterPoint(position, locationId, { hexSize: SIZE, jitter: 0.14, seed }),
+        ])
+      );
+      const options = { hexSize: SIZE, meander: 0.12, seed, pinnedAnchors };
+      expect(maxTurn(solveHexPath(path, options).points)).toBeLessThan(0.5);
+    }
+  });
+
+  it('stays smooth where a meandering line passes an anchor', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const pinnedAnchors = new Map([
+        [
+          straight.hexIds[2],
+          jitterPoint(straight.centers[2], 'town', { hexSize: SIZE, jitter: 0.14, seed }),
+        ],
+      ]);
+      const { points } = solveHexPath(straight, {
+        hexSize: SIZE,
+        meander: 0.1,
+        seed,
+        pinnedAnchors,
+      });
+      expect(maxTurn(points)).toBeLessThan(0.25);
     }
   });
 });
@@ -298,6 +500,25 @@ describe('solveEdgeChain', () => {
     expect(Math.max(...shifts)).toBeGreaterThan(0.03 * SIZE);
   });
 
+  it('relaxes each vertex to a different degree, by seed', () => {
+    const solve = (seed: number, relaxation = 0.6) =>
+      solveEdgeChain(river, { hexSize: SIZE, relaxation, maxMeander: 0, seed }).vertices;
+    expect(solve(1)).toEqual(solve(1));
+    expect(solve(1)).not.toEqual(solve(2));
+    expect(solve(1, 0)).toEqual(solve(2, 0));
+  });
+
+  it('meanders each edge to a different degree, whatever its neighbors do', () => {
+    const renamed: RenderEdgeChain = {
+      ...river,
+      edges: river.edges.map((edge, i) => (i === 1 ? { ...edge, edgeId: 'other' } : edge)),
+    };
+    const options = { hexSize: SIZE, seed: 1 };
+    const [before, after] = [river, renamed].map((c) => solveEdgeChain(c, options).midpoints);
+    expect(after[1]).not.toEqual(before[1]);
+    expect(after.filter((_, i) => i !== 1)).toEqual(before.filter((_, i) => i !== 1));
+  });
+
   it('brings tributaries together at their shared confluence vertex', () => {
     const { edgeChains } = graphOf(['at: "0303/NE 0303/SE 0303/N 0403/S 0403/SE", terrain: river']);
     const ends = edgeChains.flatMap((chain) => {
@@ -355,9 +576,10 @@ function selfIntersects(ring: Point[]): boolean {
 }
 
 describe('buildOrganicRegionPath', () => {
-  describe.each([false, true])('scalloped: %s', (scalloped) => {
+  const outlines: OutlineMode[] = ['smooth', 'scalloped', 'castellated'];
+  describe.each(outlines)('outline: %s', (outline) => {
     describe.each(regionCases)('%s', (_name, region) => {
-      const organic = buildOrganicRegionPath(region, { hexSize: SIZE, seed: 3, scalloped });
+      const organic = buildOrganicRegionPath(region, { hexSize: SIZE, seed: 3, outline });
 
       it('stays within the corridor around the hex boundary', () => {
         for (const p of organic.rings.flat()) {
@@ -454,6 +676,72 @@ describe('buildOrganicRegionPath', () => {
     expect(cusps.length).toBeGreaterThan(8);
     expect(turnsOf(true).filter((turn) => turn > 0).length).toBeGreaterThan(cusps.length * 3);
     expect(turnsOf(false).filter((turn) => turn < -0.5)).toEqual([]);
+  });
+
+  it('takes the older scalloped flag as shorthand for that outline', () => {
+    const build = (options: Pick<RegionOptions, 'scalloped' | 'outline'>) =>
+      buildOrganicRegionPath(forestOf('0303'), { hexSize: SIZE, ...options }).d;
+    expect(build({ scalloped: true })).toBe(build({ outline: 'scalloped' }));
+    expect(build({ scalloped: true, outline: 'smooth' })).toBe(build({}));
+  });
+});
+
+describe('castellated outlines', () => {
+  const build = (region: RenderRegion, seed = 3) =>
+    buildOrganicRegionPath(region, { hexSize: SIZE, seed, outline: 'castellated' });
+  /** Corners of a ring with the direction in which it turns there: +1 outward, -1 inward. */
+  const cornersOf = (ring: Point[]) =>
+    ring.flatMap((p, i) => {
+      const turn = turnAt(
+        ring[(i + ring.length - 1) % ring.length],
+        p,
+        ring[(i + 1) % ring.length]
+      );
+      return Math.abs(turn) > 1 ? [{ p, side: Math.sign(turn) }] : [];
+    });
+
+  it.each(regionCases)('raises square merlons all along the perimeter of: %s', (_name, region) => {
+    for (const ring of build(region).rings) {
+      const corners = cornersOf(ring);
+      const perimeter = polylineLength([...ring, ring[0]]);
+      // Each merlon has four corners, two of them convex, and no long stretch goes without.
+      expect(corners.length / ring.length).toBeGreaterThan(0.9);
+      expect(corners.filter(({ side }) => side > 0).length).toBeGreaterThan(0.45 * corners.length);
+      expect(corners.filter(({ side }) => side < 0).length).toBeGreaterThan(0.45 * corners.length);
+      expect(perimeter / (corners.length / 4)).toBeLessThan(0.8 * SIZE);
+    }
+  });
+
+  it('varies the width and height of the merlons', () => {
+    const [ring] = build(forestOf('0101 - 0505')).rings;
+    const sides = ring.map((p, i) => distance(p, ring[(i + 1) % ring.length]) / SIZE);
+    // Vertices come in fours: up one flank, along the top, down the other flank, along the gap.
+    for (const offset of [0, 1, 3]) {
+      const lengths = sides.filter((_, i) => i % 4 === offset);
+      expect(Math.min(...lengths)).toBeGreaterThan(0.04);
+      expect(Math.max(...lengths) / Math.min(...lengths)).toBeGreaterThan(1.3);
+    }
+  });
+
+  it('is deterministic by seed and different for every region', () => {
+    const region = forestOf('0302 0303');
+    expect(build(region, 1)).toEqual(build(region, 1));
+    expect(build(region, 1).d).not.toBe(build(region, 2).d);
+  });
+
+  it('is drawn with sharp corners, not as a curve', () => {
+    expect(build(forestOf('0303')).d).toMatch(/^M[^Q]+Z$/);
+  });
+
+  it('keeps defense lines recognizable hex by hex', () => {
+    const lines = battleForMoscow.regions.filter((r) => r.terrain === 'fortification');
+    expect(lines.length).toBeGreaterThan(2);
+    for (const region of lines) {
+      const { rings } = build(region);
+      for (const { id, center } of battleForMoscow.hexes) {
+        expect(pointInRings(center, rings)).toBe(region.hexIds.includes(id));
+      }
+    }
   });
 });
 

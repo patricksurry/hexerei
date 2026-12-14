@@ -5,7 +5,16 @@ import { buildRenderGraph } from './render-graph.js';
 import { createStylePack, STYLE_PACKS } from './style-packs/index.js';
 import { renderSvg, resolveDetailLevel } from './svg-renderer.js';
 import { distance, graphOf, loadBattleForMoscow } from './test-fixtures.js';
-import type { RenderGraph, RenderOptions, StylePack, WorldRect } from './types.js';
+import type {
+  DetailLevel,
+  OutlineMode,
+  Point,
+  RenderGraph,
+  RenderOptions,
+  StylePack,
+  TerrainVisualRecipe,
+  WorldRect,
+} from './types.js';
 
 const moscow = loadBattleForMoscow();
 const moscowGraph = buildRenderGraph(moscow);
@@ -306,8 +315,77 @@ features:
         layer(pack(geometry), name)?.innerHTML !== layer(pack({}), name)?.innerHTML;
       expect(changed({ regionNoiseLowAmp: 0 }, 'terrain')).toBe(true);
       expect(changed({ hexPathRelaxation: 0 }, 'routes')).toBe(true);
+      expect(changed({ hexPathMeanderAmp: 0 }, 'routes')).toBe(true);
       expect(changed({ riverMeanderAmp: 0 }, 'edges')).toBe(true);
       expect(changed({ riverMeanderAmp: 0 }, 'routes')).toBe(false);
+    });
+  });
+
+  describe('area styles', () => {
+    const terrains = ['forest', 'swamp', 'water', 'hill', 'mountain', 'fortification'];
+    const patchwork = graphOf(
+      terrains.map(
+        (terrain, i) => `at: "0${(i % 3) * 2 + 1}0${i < 3 ? 1 : 4}", terrain: ${terrain}`
+      )
+    );
+    const areaOf = (terrain: string, recipe: TerrainVisualRecipe, detail?: DetailLevel) => {
+      const pack = createStylePack('classic', {});
+      pack.terrain = { clear: {}, [terrain]: recipe };
+      return layer(
+        render(graphOf([`at: "0202", terrain: ${terrain}`]), pack, { detail }),
+        terrain === 'fortification' ? 'modifiers' : 'terrain'
+      );
+    };
+
+    it.each(
+      Object.keys(STYLE_PACKS)
+    )('fills each terrain with its own vector pattern in %s', (id) => {
+      const document = render(patchwork, id, { detail: 'tactical' });
+      const patterns = [...document.querySelectorAll('defs pattern')];
+      const tiles = patterns.map((pattern) => pattern.querySelector('path')?.getAttribute('d'));
+      expect(new Set(tiles).size).toBe(terrains.length);
+      for (const { id: patternId } of patterns) {
+        expect(countIn(document, `[fill="url(#${patternId})"]`)).toBe(1);
+      }
+    });
+
+    it('draws patterns in their own ink, without outlining the area', () => {
+      const area = areaOf('forest', {
+        fill: '#00ff00',
+        pattern: 'canopy',
+        patternStroke: '#ff00ff',
+      });
+      expect(area?.ownerDocument.querySelector('defs pattern')?.innerHTML).toContain('#ff00ff');
+      expect(area?.querySelectorAll('path[stroke]')).toHaveLength(0);
+      expect(area?.querySelectorAll('path')).toHaveLength(2);
+    });
+
+    it('draws outlines as faintly as the recipe asks', () => {
+      const recipe = { fill: '#00ff00', stroke: '#0000ff', opacity: 0.9, strokeOpacity: 0.3 };
+      const area = areaOf('forest', recipe);
+      expect(area?.querySelector('[stroke="#0000ff"]')?.getAttribute('opacity')).toBe('0.3');
+      expect(area?.querySelector('[fill="#00ff00"]')?.getAttribute('opacity')).toBe('0.9');
+    });
+
+    it('draws castellated outlines at every level of detail, but scallops only close up', () => {
+      const isCurved = (outline: OutlineMode, detail: DetailLevel) =>
+        areaOf('fortification', { fill: '#888888', outline }, detail)
+          ?.querySelector('path')
+          ?.getAttribute('d')
+          ?.includes('Q');
+      for (const detail of ['overview', 'operational', 'tactical'] as const) {
+        expect(isCurved('castellated', detail)).toBe(false);
+        expect(isCurved('scalloped', detail)).toBe(detail !== 'tactical');
+        expect(isCurved('smooth', detail)).toBe(true);
+      }
+    });
+
+    it('lets every stroke of a watercolor river bleed', () => {
+      const strokes = [
+        ...(layer(render(moscowGraph, 'watercolor'), 'edges')?.querySelectorAll('path') ?? []),
+      ];
+      expect(strokes.length).toBeGreaterThan(2);
+      for (const stroke of strokes) expect(stroke.closest('[filter]')).not.toBeNull();
     });
   });
 
@@ -334,6 +412,70 @@ features:
         ?.getAttribute('d')
         ?.match(/M/g);
       expect(starts).toHaveLength(1);
+    });
+  });
+
+  describe('jittered settlements', () => {
+    const jittered = (geometry: Partial<StylePack['geometry']> = {}) =>
+      createStylePack('classic', { geometry: { pointJitter: 0.14, ...geometry } });
+    const centerOf = (label: string) =>
+      moscowGraph.points.find((point) => point.label === label)?.position ?? { x: 0, y: 0 };
+    const nearestTo = (p: Point, candidates: Point[]) =>
+      candidates.reduce((a, b) => (distance(b, p) < distance(a, p) ? b : a));
+    /** Where the middle of a city's block is drawn. */
+    const drawnAt = (document: Document, label: string) => {
+      const blocks = [...(layer(document, 'settlements')?.querySelectorAll('rect') ?? [])];
+      const middles = blocks.map((rect) => {
+        const read = (name: string) => Number(rect.getAttribute(name));
+        return { x: read('x') + read('width') / 2, y: read('y') + read('height') / 2 };
+      });
+      return nearestTo(centerOf(label), middles);
+    };
+    /** Distance from a city to the nearest joint of the routes; pinned hexes have one there. */
+    const gapToRoutes = (document: Document, label: string) => {
+      const joints = [...(layer(document, 'routes')?.querySelectorAll('path') ?? [])]
+        .flatMap((path) => path.getAttribute('d')?.match(/[-\d.]+ [-\d.]+(?=[MQ]|$)/g) ?? [])
+        .map((pair) => pair.split(' ').map(Number))
+        .map(([x, y]) => ({ x, y }));
+      const at = drawnAt(document, label);
+      return distance(nearestTo(at, joints), at);
+    };
+    const onRails = ['Roslavl', 'Mozhaisk', 'Kaluga', 'Ryazan', 'Moscow', 'Tula', 'Rzhev', 'Orel'];
+    const document = render(moscowGraph, jittered());
+
+    it.each(
+      onRails
+    )('draws %s off the center of its hex, with the railroad through it', (label) => {
+      const offset = distance(drawnAt(document, label), centerOf(label));
+      expect(offset).toBeGreaterThan(0.03 * R);
+      expect(offset).toBeLessThan(0.15 * R);
+      expect(gapToRoutes(document, label)).toBeLessThan(0.02);
+    });
+
+    it('draws settlements on the center of their hex without jitter', () => {
+      const still = render(moscowGraph, jittered({ pointJitter: 0 }));
+      for (const label of onRails) {
+        expect(distance(drawnAt(still, label), centerOf(label))).toBeLessThan(0.02);
+      }
+    });
+
+    it('lets railroads pass beside a town when pinSettlements is off, except at junctions', () => {
+      const loose = render(moscowGraph, jittered({ pinSettlements: false }));
+      expect(gapToRoutes(loose, 'Mozhaisk')).toBeGreaterThan(0.1 * R);
+      expect(gapToRoutes(loose, 'Moscow')).toBeLessThan(0.02);
+    });
+
+    it('leaves rivers traced hex by hex to find their own way past towns', () => {
+      const river = 'at: "0101 - 0103 - 0303", terrain: river';
+      const edges = (...features: string[]) =>
+        layer(render(graphOf(features), jittered()), 'edges')?.innerHTML;
+      expect(edges(river, 'at: "0103", terrain: city')).toBe(edges(river));
+    });
+
+    it('moves settlements in every built-in pack, most in the most hand-drawn', () => {
+      const { watercolor, topographic, classic } = STYLE_PACKS;
+      const jitters = [watercolor, topographic, classic].map((pack) => pack.geometry.pointJitter);
+      expect(jitters).toEqual([0.14, 0.1, 0.06]);
     });
   });
 

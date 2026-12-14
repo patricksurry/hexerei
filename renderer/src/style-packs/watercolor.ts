@@ -1,4 +1,4 @@
-import type { StylePack, TerrainVisualRecipe } from '../types.js';
+import type { StrokeLayer, StylePack, TerrainVisualRecipe } from '../types.js';
 import { commonAliases } from './aliases.js';
 
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -12,6 +12,14 @@ const CITY: TerrainVisualRecipe = {
   stroke: '#3b2518',
   symbolSize: 0.34,
 };
+
+/** Pigment pooling toward the edge of a drying wash: a broad soft band and a narrow darker rim. */
+function pooling(band: string, rim: string): StrokeLayer[] {
+  return [
+    { stroke: band, width: 0.2, opacity: 0.3 },
+    { stroke: rim, width: 0.05, opacity: 0.3 },
+  ];
+}
 
 /** Hand-drawn watercolor and ink: bleeding washes on grainy parchment. */
 export const watercolorStyle: StylePack = {
@@ -34,8 +42,10 @@ export const watercolorStyle: StylePack = {
     regionSmoothing: 1,
     hexPathRelaxation: 1,
     hexPathEdgeMargin: 0.22,
+    hexPathMeanderAmp: 0.12,
     riverRelaxation: 1,
     riverMeanderAmp: 0.18,
+    pointJitter: 0.14,
   },
 
   terrain: Object.fromEntries<TerrainVisualRecipe>([
@@ -45,11 +55,11 @@ export const watercolorStyle: StylePack = {
       {
         fill: '#8ab06c',
         opacity: 0.55,
-        stroke: '#54733f',
-        strokeWidth: 0.025,
-        under: [{ stroke: '#5c8449', width: 0.2, opacity: 0.28 }],
+        under: pooling('#6f9a54', '#5c8449'),
         bleed: true,
-        scalloped: true,
+        outline: 'scalloped',
+        pattern: 'canopy',
+        patternStroke: '#7ba15f',
         scatterDensity: 1,
         glyph: 'shaded-canopy',
         glyphFills: ['#5c8445', '#4c7039', '#6c9150', '#628a49'],
@@ -59,13 +69,15 @@ export const watercolorStyle: StylePack = {
     [
       'swamp',
       {
-        fill: '#a9b98a',
-        opacity: 0.5,
-        under: [{ stroke: '#7f9a86', width: 0.16, opacity: 0.3 }],
+        fill: '#93b5a2',
+        opacity: 0.55,
+        under: pooling('#7ba38d', '#5f8c75'),
         bleed: true,
-        scatterDensity: 0.5,
+        pattern: 'marsh',
+        patternStroke: '#5d8a86',
+        scatterDensity: 0.4,
         glyph: 'reed',
-        glyphStroke: '#5f6f45',
+        glyphStroke: '#4f6b3a',
       },
     ],
     [
@@ -73,28 +85,32 @@ export const watercolorStyle: StylePack = {
       {
         fill: '#8dbbd0',
         opacity: 0.75,
-        stroke: '#4f86a3',
-        strokeWidth: 0.03,
-        under: [{ stroke: '#5b93b0', width: 0.22, opacity: 0.35 }],
+        under: pooling('#6ba3be', '#4f86a3'),
         bleed: true,
+        pattern: 'waves',
+        patternStroke: '#6a9db6',
       },
     ],
     [
       'hill',
       {
-        fill: '#d0b384',
+        fill: '#d8b878',
         opacity: 0.5,
-        under: [{ stroke: '#a98555', width: 0.18, opacity: 0.25 }],
+        under: pooling('#c49f5e', '#a98345'),
         bleed: true,
+        pattern: 'contours',
+        patternStroke: '#b8935a',
       },
     ],
     [
       'mountain',
       {
-        fill: '#b79c7c',
-        opacity: 0.5,
-        under: [{ stroke: '#8a6d4d', width: 0.2, opacity: 0.28 }],
+        fill: '#b08d74',
+        opacity: 0.6,
+        under: pooling('#997359', '#7d5a42'),
         bleed: true,
+        pattern: 'hachures',
+        patternStroke: '#94755c',
         scatterDensity: 0.35,
         glyph: 'peak',
         glyphFills: ['#d9c6a8', '#cdb794'],
@@ -104,11 +120,17 @@ export const watercolorStyle: StylePack = {
     [
       'fortification',
       {
-        fill: '#a89e8c',
-        opacity: 0.32,
-        stroke: '#6b6254',
-        strokeWidth: 0.032,
-        strokeDash: [0.11, 0.07],
+        fill: '#a89880',
+        opacity: 0.4,
+        // Pigment collects in the corners of the trench, so its narrow edge is the darkest.
+        under: [
+          { stroke: '#94826a', width: 0.12, opacity: 0.3 },
+          { stroke: '#6b5940', width: 0.045, opacity: 0.5 },
+        ],
+        bleed: true,
+        outline: 'castellated',
+        pattern: 'stipple',
+        patternStroke: '#8d7b62',
       },
     ],
     [
@@ -132,11 +154,14 @@ export const watercolorStyle: StylePack = {
     [
       'river',
       {
-        stroke: '#367091',
-        strokeWidth: 0.115,
-        opacity: 0.85,
-        under: [{ stroke: '#6aa3bd', width: 0.27, opacity: 0.32 }],
-        over: [{ stroke: '#cbe6f2', width: 0.03, opacity: 0.75, dash: [0.36, 0.23], fine: true }],
+        stroke: '#3f7b9b',
+        strokeWidth: 0.09,
+        opacity: 0.45,
+        under: [
+          { stroke: '#8dbbd0', width: 0.32, opacity: 0.3 },
+          { stroke: '#6ba3be', width: 0.23, opacity: 0.4 },
+          { stroke: '#5592b0', width: 0.16, opacity: 0.5 },
+        ],
         bleed: true,
         waterway: true,
       },
