@@ -71,11 +71,22 @@ def hex_corners(cx: float, cy: float, radius: float, flat: bool) -> list[tuple[f
     ]
 
 
+def parse_hex_color(value: str) -> tuple[int, int, int]:
+    cleaned = value.lstrip("#")
+    if len(cleaned) != 6:
+        raise ValueError(f"Expected 6-digit hex color like #dc00b4, got {value!r}")
+    return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
 def cmd_overlay_grid(args: argparse.Namespace) -> None:
     """Draw a trial hex grid over a scan so an agent can visually verify alignment."""
     im = Image.open(args.image).convert("RGBA")
     overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
+    r, g, b = parse_hex_color(args.color)
+    stroke_rgba = (r, g, b, 200)
+    fill_rgba = (r, g, b, 235)
+    halo_rgba = (255, 255, 255, 220) if (0.299 * r + 0.587 * g + 0.114 * b) < 160 else (0, 0, 0, 220)
 
     flat = args.orientation in ("flat-up", "flat-down")
     radius = args.radius
@@ -102,9 +113,13 @@ def cmd_overlay_grid(args: argparse.Namespace) -> None:
                 cx = args.x0 + col * dx + stagger
 
             pts = hex_corners(cx, cy, radius, flat)
-            draw.polygon(pts, outline=(220, 0, 180, 190))
-            draw.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=(220, 0, 180, 200))
-            draw.text((cx - 12, cy - 18), f"{col_num:02d}{row_num:02d}", fill=(220, 0, 180, 230))
+            draw.polygon(pts, outline=stroke_rgba)
+            draw.ellipse((cx - 3, cy - 3, cx + 3, cy + 3), fill=stroke_rgba)
+            label = f"{col_num:02d}{row_num:02d}"
+            lx, ly = cx - 12, cy - 18
+            for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                draw.text((lx + ox, ly + oy), label, fill=halo_rgba)
+            draw.text((lx, ly), label, fill=fill_rgba)
 
     combined = Image.alpha_composite(im, overlay).convert("RGB")
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -150,6 +165,7 @@ def main() -> None:
     p_grid.add_argument("--rows", type=int, required=True)
     p_grid.add_argument("--first-col", type=int, default=1)
     p_grid.add_argument("--first-row", type=int, default=1)
+    p_grid.add_argument("--color", default="#dc00b4", help="Overlay hex color (default #dc00b4)")
     p_grid.set_defaults(func=cmd_overlay_grid)
 
     args = parser.parse_args()
