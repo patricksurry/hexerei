@@ -3,7 +3,14 @@ import { Hex } from '@hexmap/core';
 import { describe, expect, it } from 'vitest';
 import { signedArea } from './polygon.js';
 import { buildRenderGraph } from './render-graph.js';
-import { distance, graphOf, loadBattleForMoscow, loadMap, SIZE } from './test-fixtures.js';
+import {
+  distance,
+  graphOf,
+  loadBattleForMoscow,
+  loadMap,
+  loadRussianCampaign,
+  SIZE,
+} from './test-fixtures.js';
 import type { Point, RenderEdgeChain, RenderGraph, RenderHexPath, RenderRegion } from './types.js';
 
 const HEX_AREA = ((3 * Math.sqrt(3)) / 2) * SIZE ** 2;
@@ -516,6 +523,31 @@ terrain:
 
     it('is deterministic', () => {
       expect(buildRenderGraph(loadBattleForMoscow(), { hexSize: SIZE })).toEqual(graph);
+    });
+  });
+
+  describe('The Russian Campaign', () => {
+    const graph = buildRenderGraph(loadRussianCampaign(), { hexSize: SIZE });
+
+    it('marks its oil fields as named landmarks rather than areas', () => {
+      const oil = graph.points.filter((p) => p.terrain === 'oil_field');
+      expect(oil.map((p) => p.kind)).toEqual(['landmark', 'landmark', 'landmark']);
+      expect(oil.map((p) => p.label)).toEqual(expect.arrayContaining(['Ploesti']));
+      expect(regionsOf(graph, 'oil_field')).toEqual([]);
+    });
+
+    it('names its seas, marshes and mountains', () => {
+      const named = graph.regions.flatMap((r) => r.labels.map((label) => [label, r.terrain]));
+      expect(named).toEqual(
+        expect.arrayContaining([
+          ['Baltic Sea', 'water'],
+          ['Black Sea', 'water'],
+          ['Caspian Sea', 'water'],
+          ['Pripet Marshes', 'swamp'],
+          ['Caucasus', 'mountain'],
+        ])
+      );
+      expect(named).toHaveLength(5);
     });
   });
 });

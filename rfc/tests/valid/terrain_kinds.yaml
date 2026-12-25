@@ -1,0 +1,20 @@
+hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 - 0201"
+terrain:
+  hex:
+    clear: {}
+    fortification: { modifier: true }
+    railroad: { kind: path }
+    old_road: { path: true } # deprecated, still accepted
+    oil_field: { kind: point }
+    capital: { kind: point, modifier: false }
+features:
+  - at: "@all"
+    terrain: clear
+  - at: "0101"
+    terrain: oil_field
+    label: "Ploesti"
+  - at: "0101 - 0201"
+    label: "ROMANIA"

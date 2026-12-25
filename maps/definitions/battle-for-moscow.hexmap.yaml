@@ -32,12 +32,12 @@ terrain:
       style: { color: "#9ab878" }
     city:
       name: City
-      modifier: true
+      kind: point
       properties: { defense: 3, move_cost: 1 }
       style: { color: "#7a756c" }
     major_city:
       name: Major City
-      modifier: true
+      kind: point
       properties: { defense: 4, move_cost: 1, supply_source: true }
       style: { color: "#8c3c3c" }
     fortification:
@@ -47,16 +47,15 @@ terrain:
       style: { color: "#c9c4b8" }
     german_setup:
       name: German Setup
-      modifier: true
+      kind: point
       style: { color: "#333333" }
     soviet_setup:
       name: Soviet Setup
-      modifier: true
+      kind: point
       style: { color: "#c0392b" }
     railroad:
       name: Railroad
-      path: true
-      modifier: true
+      kind: path
       style: { stroke: "#b03025", stroke_width: 2.5 }
 
   edge:

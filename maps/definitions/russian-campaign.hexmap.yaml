@@ -28,11 +28,11 @@ terrain:
     forest: { name: Woods, style: { color: "#8ab06c" }, properties: { defense: 2 } }
     swamp: { name: Swamp, style: { color: "#9ab59e" }, properties: { defense: 2 } }
     mountain: { name: Mountain, style: { color: "#a68e74" }, properties: { defense: 2 } }
-    city: { name: Minor City, modifier: true, style: { color: "#7a756c" } }
-    major_city: { name: Major City, modifier: true, style: { color: "#8c3c3c" }, properties: { defense: 2, supply: true } }
-    oil_field: { name: Oil Field, modifier: true, style: { color: "#2c2a26" } }
-    river: { name: River, path: true, modifier: true, style: { stroke: "#2c6b96", stroke_width: 3 } }
-    railroad: { name: Railroad, path: true, modifier: true, style: { stroke: "#333333", stroke_width: 2 } }
+    city: { name: Minor City, kind: point, style: { color: "#7a756c" } }
+    major_city: { name: Major City, kind: point, style: { color: "#8c3c3c" }, properties: { defense: 2, supply: true } }
+    oil_field: { name: Oil Field, kind: point, style: { color: "#2c2a26" } }
+    river: { name: River, kind: path, style: { stroke: "#2c6b96", stroke_width: 3 } }
+    railroad: { name: Railroad, kind: path, style: { stroke: "#333333", stroke_width: 2 } }
 
 features:
   - at: "@all"
@@ -101,6 +101,24 @@ features:
     terrain: mountain
   - at: "3026 3027 3124 3125 3126 3127 3224 3225 3325 3425"
     terrain: mountain
+
+  # === Named Regions ===
+  # Each name is drawn once, inside the region that its hex belongs to.
+  - at: "1204"
+    terrain: water
+    label: "Baltic Sea"
+  - at: "1240"
+    terrain: water
+    label: "Black Sea"
+  - at: "3243"
+    terrain: water
+    label: "Caspian Sea"
+  - at: "1319"
+    terrain: swamp
+    label: "Pripet Marshes"
+  - at: "1942"
+    terrain: mountain
+    label: "Caucasus"
 
   # === Major Cities ===
   - at: "0305"

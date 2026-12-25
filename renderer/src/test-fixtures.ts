@@ -44,10 +44,18 @@ export function graphOf(features: string[], orientation?: Hex.Orientation): Rend
   return buildRenderGraph(loadMap(features, orientation), { hexSize: SIZE });
 }
 
-export function loadBattleForMoscow(): MapModel {
+function loadDefinition(name: string): MapModel {
   return MapModel.load(
-    readFileSync(join(__dirname, '../../maps/definitions/battle-for-moscow.hexmap.yaml'), 'utf-8')
+    readFileSync(join(__dirname, `../../maps/definitions/${name}.hexmap.yaml`), 'utf-8')
   );
+}
+
+export function loadBattleForMoscow(): MapModel {
+  return loadDefinition('battle-for-moscow');
+}
+
+export function loadRussianCampaign(): MapModel {
+  return loadDefinition('russian-campaign');
 }
 
 export function distance(a: Point, b: Point): number {

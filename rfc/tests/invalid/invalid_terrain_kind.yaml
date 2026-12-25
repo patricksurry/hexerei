@@ -1,0 +1,7 @@
+hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101"
+terrain:
+  hex:
+    oil_field: { kind: symbol } # Invalid enum: kind is area, path or point

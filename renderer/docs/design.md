@@ -41,8 +41,10 @@ Extracts world-space cartographic primitives from `MapModel`:
 - **Hex cells:** `id`, `label`, `center`, `corners`, `baseTerrain`, `modifiers[]`, `elevation`.
 - **Merged terrain regions:** For each contiguous base/modifier area terrain (e.g., `forest`, `swamp`, `water`, `fortification`), walks directed boundary half-edges where `neighbor` is outside the set to produce exact **closed outer rings and interior holes**.
 - **Connected edge chains:** Groups adjacent `edge` features (e.g., `river`, `cliff`, `coastline`) into ordered vertex-to-vertex chains with junction/confluence metadata.
-- **Connected hex paths:** Groups `path: true` hex features (e.g., `road`, `railroad`) into ordered sequences of `(hex_i, sharedEdge_i, hex_{i+1})`, including optional **border-edge terminals** (see §3.3).
-- **Point & badge features:** Cities, major cities, victory markers, setup badges (`german_setup`, `soviet_setup`), and vertex features (`bridge`, `tower`).
+- **Connected hex paths:** Groups `kind: path` hex features (e.g., `road`, `railroad`; legacy `path: true`) into ordered sequences of `(hex_i, sharedEdge_i, hex_{i+1})`, including optional **border-edge terminals** (see §3.3).
+- **Point features:** `kind: point` terrain becomes a `settlement` (keys ending in `city`/`town`/`village`), a setup `badge` (keys ending in `setup`), or otherwise a `landmark` (e.g. `oil_field`); vertex features (`bridge`, `tower`) become `vertex` points. For maps that declare no `kind`, the same key-name conventions pick out settlements and badges among area terrain. A later point with `modifier: false` replaces the earlier exclusive point in its hex.
+- **Region label anchors:** Each region's `labelAnchor` is the center of its innermost hex (most steps from the region's edge; ties go to the hex nearest the middle).
+- **Map labels:** Features with a `label` and no `terrain` (e.g. `{ at: "0203 - 0503", label: "GERMANY" }`) become `mapLabels`, with the hex centers in order when they form a single open line of hexes, or a centered position otherwise.
 
 ### Stage 2: Organic Geometry Engine (`organic-geometry.ts`)
 Transforms rigid hex topology into natural cartographic curves while enforcing **strict geometric invariants** so gameplay meaning is never lost.
@@ -179,9 +181,14 @@ Large maps (e.g., *The Russian Campaign* at 43×32 hexes, or small-screen/intera
 | Hex coordinates, river names | – | ✓ | ✓ |
 | Scatter | – | 60%, a subset of the full scatter | ✓ |
 | Scalloped woodlines, sleepers, `fine` strokes (bank ripples, glints) | – | – | ✓ |
-| Setup badges, region names | – | – | ✓ |
+| Setup badges, names of defense lines and other overlays | – | – | ✓ |
+| Names of seas, marshes, mountains, forests | regions of 12+ hexes, enlarged | all | all |
+| Map labels (label-only features) | ✓ (enlarged) | ✓ | ✓ |
+| Landmarks (e.g. oil derricks) | ✓ (named only if `victory`/`objective`) | ✓ | ✓ |
 
 - Maps do not say which rivers and railroads are major, so the overview keeps all of them.
+- Seas and lakes (terrain bound to the pack's `water` recipe) are named in italic `waterLabelColor` with wide tracking; other landscapes in muted italic. Map labels follow a smoothed `<textPath>` through their line of hexes, always lettered left to right.
+- A recipe's `connectsTo` (e.g. `river: { connectsTo: ['water'] }` in the built-in packs) runs a line traced hex by hex on to the shore of an adjacent area of those recipes when the line ends beside one without an explicit `startEdge`/`endEdge`. With several such neighbors, it takes the one most nearly straight ahead.
 - The bleed margin around `viewRect` is 1.5 × `hexSize`. Culling only leaves things out: everything that remains is identical to the full map, so panning is seamless.
 
 The interfaces below are abridged; `renderer/src/types.ts` is authoritative, in particular for the fields of `TerrainVisualRecipe`.
