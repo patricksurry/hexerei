@@ -4,9 +4,13 @@ terrain:
       name: "Clear"
     forest: {}
     swamp: {}
-    city: {}
+    road:
+      kind: path
+    city:
+      kind: point
     major_city:
       name: "Major City"
+      kind: point
 
   edge:
     river: {}

@@ -647,6 +647,73 @@ features:
       }
     });
 
+    it('path checkbox unchecking returns a default modifier to the area default', () => {
+      const model = MapModel.load(`
+hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 0201"
+terrain:
+  hex:
+    road: { style: { color: "#ffcc00" }, kind: path }
+features: []
+`);
+      const dispatched: MapCommand[] = [];
+      render(
+        <Inspector
+          selection={{ type: 'none' }}
+          model={model}
+          dispatch={(cmd) => dispatched.push(cmd)}
+        />
+      );
+      fireEvent.doubleClick(screen.getByText('road').closest('.terrain-grid-cell') as HTMLElement);
+      fireEvent.click(screen.getByLabelText('Path'));
+
+      const setCmd = dispatched.find((c) => c.type === 'setTerrainType');
+      if (setCmd?.type !== 'setTerrainType') throw new Error('expected setTerrainType');
+      expect(setCmd.def).not.toHaveProperty('modifier');
+      expect(setCmd.def).not.toHaveProperty('kind');
+      expect(setCmd.def.path).toBeUndefined();
+    });
+
+    it('editing a terrain writes back its kind without redundant defaults', () => {
+      const model = MapModel.load(`
+hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 0201"
+terrain:
+  hex:
+    clear: { style: { color: "#ffffff" } }
+    oil_field: { style: { color: "#222222" }, kind: point }
+features: []
+`);
+      const dispatched: MapCommand[] = [];
+      render(
+        <Inspector
+          selection={{ type: 'none' }}
+          model={model}
+          dispatch={(cmd) => dispatched.push(cmd)}
+        />
+      );
+      for (const key of ['clear', 'oil_field']) {
+        fireEvent.doubleClick(screen.getByText(key).closest('.terrain-grid-cell') as HTMLElement);
+        const name = screen.getByLabelText('Name') as HTMLInputElement;
+        fireEvent.change(name, { target: { value: `Renamed ${key}` } });
+        fireEvent.blur(name);
+      }
+
+      const defs = dispatched.flatMap((c) => (c.type === 'setTerrainType' ? [c.def] : []));
+      expect(defs).toHaveLength(2);
+      const [clear, oil] = defs;
+      for (const def of defs) {
+        expect(def).not.toHaveProperty('modifier');
+        expect(def).not.toHaveProperty('path');
+      }
+      expect(clear).not.toHaveProperty('kind');
+      expect(oil.kind).toBe('point');
+    });
+
     it('path checkbox is not shown for edge terrain', () => {
       const model = MapModel.load(MULTI_GEOM_YAML);
       const sel: Selection = { type: 'none' };

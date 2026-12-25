@@ -253,6 +253,33 @@ describe('MapModel', () => {
       const model = MapModel.load(MULTI_GEOM_YAML);
       expect(model.terrainDefs('hex').get('road')?.path).toBe(true);
     });
+
+    it('resolves kind and modifier, including the legacy path fallback', () => {
+      const hex = MapModel.load(MULTI_GEOM_YAML).terrainDefs('hex');
+      expect(hex.get('road')).toMatchObject({ kind: 'path', modifier: true, path: true });
+      expect(hex.get('forest')).toMatchObject({ kind: 'area', modifier: false, path: false });
+    });
+
+    it('resolves an explicit kind and honours an explicit modifier', () => {
+      const model = MapModel.load(`
+hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 - 0201"
+terrain:
+  hex:
+    oil_field: { kind: point }
+    capital: { kind: point, modifier: false }
+    trail: { kind: path }
+    fort: { modifier: true }
+features: []
+`);
+      const hex = model.terrainDefs('hex');
+      expect(hex.get('oil_field')).toMatchObject({ kind: 'point', modifier: true, path: false });
+      expect(hex.get('capital')).toMatchObject({ kind: 'point', modifier: false });
+      expect(hex.get('trail')).toMatchObject({ kind: 'path', modifier: true, path: true });
+      expect(hex.get('fort')).toMatchObject({ kind: 'area', modifier: true });
+    });
   });
 
   describe('edge/vertex feature resolution', () => {

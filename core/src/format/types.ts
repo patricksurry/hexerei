@@ -44,13 +44,36 @@ export interface TerrainStyle {
   stroke_width?: number;
 }
 
+/**
+ * What kind of spatial entity a terrain is: an `area` filling hexes and merging across them, a
+ * `path` connecting consecutive hexes, or a `point` of interest within a hex.
+ */
+export type TerrainKind = 'area' | 'path' | 'point';
+
 export interface TerrainTypeDef {
   name?: string;
+  /** Default `'area'`. */
+  kind?: TerrainKind;
+  /**
+   * Whether the terrain stacks on top of others rather than replacing the earlier terrain of the
+   * same kind. Defaults to false for areas and true for paths and points.
+   */
   modifier?: boolean;
+  /** @deprecated Use `kind: 'path'`. */
   path?: boolean;
   onesided?: boolean;
   style?: TerrainStyle;
   properties?: Record<string, unknown>;
+}
+
+/** The kind of a terrain, honoring the legacy `path: true` and `properties.path: true` flags. */
+export function resolveTerrainKind(def?: TerrainTypeDef): TerrainKind {
+  return def?.kind ?? (def?.path || def?.properties?.path === true ? 'path' : 'area');
+}
+
+/** Whether a terrain stacks: explicitly, or by default for paths and points. */
+export function isTerrainModifier(def?: TerrainTypeDef): boolean {
+  return def?.modifier ?? resolveTerrainKind(def) !== 'area';
 }
 
 export interface TerrainVocabulary {

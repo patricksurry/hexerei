@@ -5,7 +5,10 @@ import {
   type HexMapMetadata,
   type HexMesh,
   HexPath,
+  isTerrainModifier,
+  resolveTerrainKind,
   type SegmentExits,
+  type TerrainKind,
 } from '@hexmap/core';
 import type { FeatureItem } from './types.js';
 
@@ -22,8 +25,11 @@ export interface TerrainDef {
   key: string;
   name: string;
   color: string;
-  modifier?: boolean;
-  path?: boolean;
+  kind: TerrainKind;
+  /** Resolved: explicit, or the default for the terrain's kind. */
+  modifier: boolean;
+  /** True exactly when `kind` is 'path'. */
+  path: boolean;
   onesided?: boolean;
   properties?: Record<string, unknown>;
 }
@@ -90,13 +96,14 @@ export class MapModel {
       const defs = new Map<string, TerrainDef>();
       const section = terrainVocab[geom] ?? {};
       for (const [key, def] of Object.entries(section)) {
-        const isPath = def.path ?? (def.properties?.path === true ? true : undefined);
+        const kind = resolveTerrainKind(def);
         defs.set(key, {
           key,
           name: def.name ?? key,
           color: def.style?.color ?? '#888888',
-          modifier: def.modifier,
-          path: isPath,
+          kind,
+          modifier: isTerrainModifier(def),
+          path: kind === 'path',
           onesided: def.onesided,
           properties: def.properties,
         });

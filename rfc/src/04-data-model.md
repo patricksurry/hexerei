@@ -196,11 +196,47 @@ by the geometry they apply to: hexes, edges, or vertices.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `name` | string | no | Human-readable display name. |
-| `modifier` | boolean | no | If `true`, this terrain is a modifier (e.g., "woods") rather than a base type. Default: `false`. |
-| `path` | boolean | no | If `true`, this is path-like terrain (e.g., "road") where rendering and connectivity follow the path sequence. Default: `false`. |
+| `kind` | string | no | The kind of spatial entity: `"area"`, `"path"` or `"point"` (see below). Default: `"area"`. |
+| `modifier` | boolean | no | If `true`, this terrain stacks on top of other terrain instead of replacing the earlier terrain of the same kind (see below). Default: `false` for `area`, `true` for `path` and `point`. |
+| `path` | boolean | no | **Deprecated**; equivalent to `kind: path`. Readers SHOULD also accept the legacy `properties: { path: true }`. |
 | `onesided` | boolean | no | Edge types only. Feature is asymmetric (e.g., cliff). |
 | `style` | object | no | Display hints (color, pattern, etc). |
 | `properties` | object | no | Arbitrary game-specific metadata. |
+
+#### Terrain kinds
+
+The `kind` says *what kind of spatial entity* a terrain is; how it is drawn
+is up to the renderer.
+
+| Kind | Meaning | Examples |
+|------|---------|----------|
+| `area` | Fills the hex and merges with the same terrain in neighboring hexes. | `clear`, `forest`, `swamp`, `water`, `mountain`, `fortification` |
+| `path` | Connects consecutive hexes of a feature as a linear route. | `road`, `railroad`, a river traced hex by hex |
+| `point` | A point of interest located within a hex. | `city`, `major_city`, `oil_field`, `german_setup` |
+
+```yaml
+terrain:
+  hex:
+    forest: { name: Woods }                       # kind: area, modifier: false
+    fortification: { modifier: true }             # an area overlaid on the base terrain
+    railroad: { kind: path }                      # modifier: true by default
+    oil_field: { kind: point }                    # modifier: true by default
+```
+
+#### Modifier semantics
+
+Features apply in order. Within each kind (`area`, `path`, `point`):
+
+- A terrain with `modifier: false` is **mutually exclusive within its kind**:
+  it replaces the earlier `modifier: false` terrain of the same kind in that
+  hex (last one wins), without removing terrain of other kinds or any
+  stacked modifiers.
+- A terrain with `modifier: true` **stacks** alongside everything else.
+
+So a hex can hold one base area (`clear`, then `forest` replacing it), a
+`fortification` area overlay, a `railroad`, and both a `city` and a
+`german_setup` badge. With the defaults, authors rarely need to write
+`modifier` at all.
 
 
 #### Default values and the @all identifier

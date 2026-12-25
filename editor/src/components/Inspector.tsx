@@ -6,7 +6,15 @@ import {
   type TerrainDef,
   vertexIdToHexPath,
 } from '@hexmap/canvas';
-import { type Feature, Hex, HexPath, isValidTerrainKey, type TerrainTypeDef } from '@hexmap/core';
+import {
+  type Feature,
+  Hex,
+  HexPath,
+  isTerrainModifier,
+  isValidTerrainKey,
+  type TerrainKind,
+  type TerrainTypeDef,
+} from '@hexmap/core';
 import { useState } from 'react';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ColorPicker } from './ColorPicker';
@@ -16,14 +24,30 @@ import { TerrainChip } from './TerrainChip';
 import { TerrainSelect } from './TerrainSelect';
 import './Inspector.css';
 
-const buildDef = (def: TerrainDef): TerrainTypeDef => ({
-  modifier: def.modifier,
-  path: def.path,
-  onesided: def.onesided,
-  name: def.name !== def.key ? def.name : undefined,
-  style: { color: def.color },
-  properties: def.properties,
-});
+/**
+ * The authored form of a terrain definition, leaving out values that are the defaults. A modifier
+ * flag that followed the default of the old kind follows that of the new one.
+ */
+const buildDef = (
+  def: TerrainDef,
+  { kind = def.kind, modifier }: { kind?: TerrainKind; modifier?: boolean } = {}
+): TerrainTypeDef => {
+  const followsDefault = def.modifier === isTerrainModifier({ kind: def.kind });
+  const ownModifier = modifier ?? (followsDefault ? undefined : def.modifier);
+  const authored: TerrainTypeDef = {
+    // The legacy flag keeps path terrain readable by older tools.
+    kind: kind === 'point' ? kind : undefined,
+    path: kind === 'path' ? true : undefined,
+    modifier: ownModifier === isTerrainModifier({ kind }) ? undefined : ownModifier,
+    onesided: def.onesided,
+    name: def.name !== def.key ? def.name : undefined,
+    style: { color: def.color },
+    properties: def.properties,
+  };
+  return Object.fromEntries(
+    Object.entries(authored).filter(([, value]) => value !== undefined)
+  ) as TerrainTypeDef;
+};
 
 interface InspectorProps {
   selection: Selection;
@@ -162,10 +186,7 @@ export const Inspector = ({
                             type: 'setTerrainType',
                             geometry,
                             key,
-                            def: {
-                              ...buildDef(def),
-                              modifier: isModifier ? true : undefined,
-                            },
+                            def: buildDef(def, { modifier: isModifier }),
                           });
                         }
                       }}
@@ -250,10 +271,7 @@ export const Inspector = ({
                             type: 'setTerrainType',
                             geometry,
                             key,
-                            def: {
-                              ...buildDef(def),
-                              path: e.target.checked ? true : undefined,
-                            },
+                            def: buildDef(def, { kind: e.target.checked ? 'path' : 'area' }),
                           });
                         }}
                       />

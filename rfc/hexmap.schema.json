@@ -99,8 +99,17 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
-        "modifier": { "type": "boolean", "default": false },
-        "path": { "type": "boolean", "default": false },
+        "kind": { "type": "string", "enum": ["area", "path", "point"], "default": "area" },
+        "modifier": {
+          "type": "boolean",
+          "description": "Defaults to false for kind 'area' and true for kinds 'path' and 'point'."
+        },
+        "path": {
+          "type": "boolean",
+          "default": false,
+          "deprecated": true,
+          "description": "Legacy equivalent of kind: path."
+        },
         "onesided": { "type": "boolean", "default": false },
         "style": {
           "type": "object",

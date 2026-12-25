@@ -69,4 +69,4 @@ Recommended identifiers for linear features:
 | `major_river` | Major River | Hex or Edge |
 | `canal` | Canal | Hex or Edge |
 
-PDS: note these get tagged with path: true when represented as hexes
+When represented as hexes, these terrain types are declared with `kind: path`.
