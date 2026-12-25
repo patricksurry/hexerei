@@ -42,6 +42,18 @@ describe('STYLE_PACKS', () => {
       );
     });
 
+    it('marks oil fields with a derrick, under their common names', () => {
+      expect(pack.terrain.oil_field?.symbol).toBe('derrick');
+      const aliases = new Map(Object.entries(pack.terrainAliases ?? {}));
+      for (const alias of ['oil', 'oil_well', 'oilfield', 'refinery']) {
+        expect(aliases.get(alias)).toBe('oil_field');
+      }
+    });
+
+    it('lets rivers run on into seas and lakes', () => {
+      expect(pack.terrain.river.connectsTo).toEqual(['water']);
+    });
+
     it('aliases common synonyms', () => {
       const aliases = new Map(Object.entries(pack.terrainAliases ?? {}));
       expect(aliases.get('woods')).toBe('forest');

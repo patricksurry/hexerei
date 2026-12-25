@@ -32,6 +32,17 @@ export function linePath(from: Point, to: Point): string {
   return `M${formatPosition(from)}L${formatPosition(to)}`;
 }
 
+/** Path data of a polyline whose corners are rounded off between the middles of its sides. */
+export function smoothPath(points: Point[]): string {
+  const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const corners = points.slice(1, -1);
+  const rounded = corners.map(
+    (corner, i) => `Q${formatPosition(corner)} ${formatPosition(middle(corner, points[i + 2]))}`
+  );
+  const lead = corners.length > 0 ? `L${formatPosition(middle(points[0], points[1]))}` : '';
+  return `M${formatPosition(points[0])}${lead}${rounded.join('')}L${formatPosition(points[points.length - 1])}`;
+}
+
 /** Path data of a closed ring with straight sides. */
 export function polygonPath(ring: Point[]): string {
   return `M${ring.map(formatPosition).join('L')}Z`;

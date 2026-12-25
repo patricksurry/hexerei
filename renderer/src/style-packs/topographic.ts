@@ -158,6 +158,7 @@ export const topographicStyle: StylePack = {
         ],
         over: [{ stroke: IVORY, width: 0.022, dash: [0.23, 0.14] }],
         waterway: true,
+        connectsTo: ['water'],
       },
     ],
     [
@@ -175,6 +176,7 @@ export const topographicStyle: StylePack = {
     ['soviet_setup', { symbol: 'star', fill: '#8c231c', opacity: 0.5, symbolSize: 0.16 }],
     ['bridge', { symbol: 'bridge', fill: IVORY, stroke: INK, symbolSize: 0.18 }],
     ['tower', { symbol: 'disc', fill: INK, symbolSize: 0.09 }],
+    ['oil_field', { symbol: 'derrick', fill: INK, symbolSize: 0.17 }],
   ]),
   terrainAliases: commonAliases(),
 

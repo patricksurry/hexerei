@@ -43,6 +43,20 @@ export interface RenderRegion extends RenderOutline {
   /** Distinct labels of the features contributing to this region. */
   labels: string[];
   hexIds: string[];
+  /** Center of the hex deepest inside the region, where its name fits best. */
+  labelAnchor: Point;
+}
+
+/** Text placed on the map by a feature without terrain, such as a country or a sea. */
+export interface RenderMapLabel {
+  id: string;
+  text: string;
+  /** Hexes of the feature on the map. */
+  hexIds: string[];
+  /** Hex centers in order, when the feature runs along a line of hexes. */
+  path?: Point[];
+  /** Where the text is centered when it does not follow a line. */
+  position: Point;
 }
 
 /** One hexside, as traversed by a chain or crossed by a path. */
@@ -83,8 +97,11 @@ export interface RenderHexPath {
   endEdge?: RenderHexside;
 }
 
-/** How a point feature is presented: a settlement symbol, an overlay badge, or a vertex symbol. */
-export type PointFeatureKind = 'settlement' | 'badge' | 'vertex';
+/**
+ * How a point feature is presented: a settlement symbol, an overlay badge, any other named point
+ * of interest within a hex (e.g. an oil field), or a vertex symbol.
+ */
+export type PointFeatureKind = 'settlement' | 'badge' | 'landmark' | 'vertex';
 
 export interface RenderPointFeature {
   id: string;
@@ -116,6 +133,8 @@ export interface RenderGraph {
   edgeChains: RenderEdgeChain[];
   hexPaths: RenderHexPath[];
   points: RenderPointFeature[];
+  /** Text of features without terrain. */
+  mapLabels: RenderMapLabel[];
 }
 
 // --- Stage 3 contract: style packs and render options -----------------------
@@ -161,8 +180,16 @@ export type OutlineMode = 'smooth' | 'scalloped' | 'castellated';
 /** Symbols scattered across a region. */
 export type ScatterGlyph = 'canopy' | 'shaded-canopy' | 'conifer' | 'reed' | 'peak';
 
-/** Symbols marking a settlement, a setup badge or a vertex feature. */
-export type PointSymbol = 'buildings' | 'block' | 'survey' | 'cross' | 'star' | 'disc' | 'bridge';
+/** Symbols marking a settlement, a setup badge, a landmark or a vertex feature. */
+export type PointSymbol =
+  | 'buildings'
+  | 'block'
+  | 'survey'
+  | 'cross'
+  | 'star'
+  | 'disc'
+  | 'bridge'
+  | 'derrick';
 
 /** An extra stroke along a line or outline. Widths and dashes are fractions of hexSize. */
 export interface StrokeLayer {
@@ -215,6 +242,11 @@ export interface TerrainVisualRecipe {
   sleepers?: SleeperStyle;
   /** A river or other watercourse: drawn beneath roads, with its name alongside. */
   waterway?: boolean;
+  /**
+   * Recipe keys of the areas, such as 'water', that a line traced hex by hex runs on into when it
+   * ends beside one without an explicit exit: a river flowing into a sea.
+   */
+  connectsTo?: string[];
   symbol?: PointSymbol;
   /** Symbol radius as a fraction of hexSize. */
   symbolSize?: number;

@@ -1,7 +1,12 @@
 import { jitterPoint } from './organic-geometry.js';
 import { boundsOf } from './polygon.js';
 import { SvgDefs } from './svg-defs.js';
-import { bindTerrain, type TerrainBinder } from './terrain-binding.js';
+import {
+  bindRecipeKeys,
+  bindTerrain,
+  type RecipeKeyBinder,
+  type TerrainBinder,
+} from './terrain-binding.js';
 import type {
   Point,
   RenderGraph,
@@ -37,7 +42,10 @@ export interface DetailSettings {
   /** Small touches: scalloped outlines, sleepers, bank ripples. */
   fine: boolean;
   badges: boolean;
+  /** Names of defense lines and other overlays. */
   regionLabels: boolean;
+  /** Fewest hexes of a sea, marsh, forest or other landscape that is named. */
+  landscapeLabelMinHexes: number;
   /** Enlarges labels, so that the few on an overview can still be read. */
   labelScale: number;
 }
@@ -51,6 +59,7 @@ const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
     fine: false,
     badges: false,
     regionLabels: false,
+    landscapeLabelMinHexes: 12,
     labelScale: 2,
   },
   operational: {
@@ -61,6 +70,7 @@ const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
     fine: false,
     badges: false,
     regionLabels: false,
+    landscapeLabelMinHexes: 1,
     labelScale: 1,
   },
   tactical: {
@@ -71,6 +81,7 @@ const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
     fine: true,
     badges: true,
     regionLabels: true,
+    landscapeLabelMinHexes: 1,
     labelScale: 1,
   },
 };
@@ -103,6 +114,8 @@ export interface RenderContext {
   seed: number;
   detail: DetailSettings;
   recipeFor: TerrainBinder;
+  /** The key of the recipe that a terrain is drawn with, if the style pack has one. */
+  recipeKeyOf: RecipeKeyBinder;
   defs: SvgDefs;
   /** The whole sheet of paper: the map with its margins and header. */
   sheet: WorldRect;
@@ -116,18 +129,38 @@ export interface RenderContext {
   isVisible(...points: Point[]): boolean;
 }
 
-/** Moves settlements slightly off the center of their hexes; all in one hex move together. */
-function placeSettlements(
+/** Where a landmark goes relative to a settlement in the same hex, as fractions of hexSize. */
+const LANDMARK_ASIDE: Point = { x: -0.44, y: -0.34 };
+
+/**
+ * Moves settlements slightly off the center of their hexes; all in one hex move together. A
+ * landmark in the hex of a settlement stands beside it.
+ */
+function placePoints(
   { points, hexSize }: RenderGraph,
   { geometry }: StylePack,
   seed: number
 ): RenderPointFeature[] {
   const options = { hexSize, jitter: geometry.pointJitter ?? 0, seed };
-  return points.map((point) =>
+  const placed = points.map((point) =>
     point.kind === 'settlement'
       ? { ...point, position: jitterPoint(point.position, point.locationId, options) }
       : point
   );
+  const towns = new Map(
+    placed.flatMap(({ kind, locationId, position }) =>
+      kind === 'settlement' ? [[locationId, position]] : []
+    )
+  );
+  return placed.map((point) => {
+    const town = point.kind === 'landmark' ? towns.get(point.locationId) : undefined;
+    if (!town) return point;
+    const aside = {
+      x: town.x + LANDMARK_ASIDE.x * hexSize,
+      y: town.y + LANDMARK_ASIDE.y * hexSize,
+    };
+    return { ...point, position: aside };
+  });
 }
 
 export function createRenderContext(
@@ -146,12 +179,13 @@ export function createRenderContext(
 
   return {
     graph,
-    points: placeSettlements(graph, style, seed),
+    points: placePoints(graph, style, seed),
     style,
     hexSize,
     seed,
     detail: DETAIL_SETTINGS[resolveDetailLevel(options, hexSize)],
     recipeFor: bindTerrain(graph, style, options),
+    recipeKeyOf: bindRecipeKeys(style, options),
     defs: new SvgDefs(style.id),
     sheet,
     header: headerHeight > 0 ? { ...sheet, maxY: margins.minY } : undefined,

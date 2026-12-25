@@ -23,6 +23,12 @@ terrain:
     city: { modifier: true }
     german_setup: { modifier: true }
     road: { path: true, modifier: true }
+    trail: { kind: path }
+    oil_field: { kind: point }
+    minor_town: { kind: point, modifier: false }
+    big_town: { kind: point, modifier: false }
+    supply_setup: { kind: point }
+    lone_city: { kind: area }
   edge:
     river: {}
     canal: {}

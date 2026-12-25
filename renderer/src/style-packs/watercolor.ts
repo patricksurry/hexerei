@@ -164,6 +164,7 @@ export const watercolorStyle: StylePack = {
         ],
         bleed: true,
         waterway: true,
+        connectsTo: ['water'],
       },
     ],
     [
@@ -182,6 +183,7 @@ export const watercolorStyle: StylePack = {
     ['soviet_setup', { symbol: 'star', fill: '#a83226', opacity: 0.45, symbolSize: 0.17 }],
     ['bridge', { symbol: 'bridge', fill: '#d4aa72', stroke: INK, symbolSize: 0.18 }],
     ['tower', { symbol: 'disc', fill: '#8a5a3c', stroke: INK, symbolSize: 0.12 }],
+    ['oil_field', { symbol: 'derrick', fill: '#2e2620', stroke: INK, symbolSize: 0.2 }],
   ]),
   terrainAliases: commonAliases(),
 

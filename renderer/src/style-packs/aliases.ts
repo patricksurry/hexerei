@@ -19,6 +19,7 @@ const SYNONYMS: [recipe: string, aliases: string[]][] = [
   ['soviet_setup', ['russian_setup', 'allied_setup', 'badge_star']],
   ['bridge', ['crossing', 'ford', 'ferry']],
   ['tower', ['lighthouse', 'landmark']],
+  ['oil_field', ['oil', 'oil_well', 'oilfield', 'oil_fields', 'refinery']],
 ];
 
 /** Terrain aliases shared by the built-in packs: alias -> recipe key. */

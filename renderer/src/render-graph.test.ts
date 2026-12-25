@@ -385,6 +385,107 @@ terrain:
     });
   });
 
+  describe('semantic terrain kinds', () => {
+    it('draws a point terrain that is not a settlement or badge as a landmark', () => {
+      const graph = graphOf(['at: "0202", terrain: oil_field, label: "Ploesti"']);
+      expect(only(graph.points)).toMatchObject({
+        kind: 'landmark',
+        terrain: 'oil_field',
+        label: 'Ploesti',
+      });
+      expect(regionsOf(graph, 'oil_field')).toEqual([]);
+      expect(graph.hexes.find((h) => h.label === '0202')?.modifiers).toEqual([]);
+    });
+
+    it('tells settlements and badges apart among point terrain by name', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: minor_town',
+        'at: "0303", terrain: supply_setup',
+      ]);
+      expect(graph.points.map((p) => [p.terrain, p.kind])).toEqual([
+        ['minor_town', 'settlement'],
+        ['supply_setup', 'badge'],
+      ]);
+    });
+
+    it('takes an explicit area kind over the settlement naming convention', () => {
+      const graph = graphOf(['at: "0202", terrain: lone_city']);
+      expect(graph.points).toEqual([]);
+      expect(only(regionsOf(graph, 'lone_city')).modifier).toBe(false);
+    });
+
+    it('traces terrain of kind path through hexes', () => {
+      const graph = graphOf(['at: "0101 - 0103", terrain: trail']);
+      expect(only(graph.hexPaths).terrain).toBe('trail');
+      expect(regionsOf(graph, 'trail')).toEqual([]);
+    });
+
+    it('lets a later non-modifier point replace an earlier one in the same hex', () => {
+      const graph = graphOf([
+        'at: "0202 0303", terrain: minor_town, label: "Old"',
+        'at: "0202", terrain: oil_field',
+        'at: "0202", terrain: big_town, label: "New"',
+      ]);
+      const at = (label: string) => graph.hexes.find((h) => h.label === label)?.id;
+      expect(graph.points.map((p) => [p.terrain, p.locationId, p.label])).toEqual([
+        ['minor_town', at('0303'), undefined],
+        ['oil_field', at('0202'), undefined],
+        ['big_town', at('0202'), 'New'],
+      ]);
+    });
+  });
+
+  describe('label-only features', () => {
+    it('follows a line of hexes in order', () => {
+      const graph = graphOf(['at: "0203 - 0503", label: "GERMANY"']);
+      const label = only(graph.mapLabels);
+      const centerOf = (l: string) => graph.hexes.find((h) => h.label === l)?.center;
+      expect(label.text).toBe('GERMANY');
+      expect(label.path).toHaveLength(4);
+      expect(label.path?.[0]).toEqual(centerOf('0203'));
+      expect(label.path?.[3]).toEqual(centerOf('0503'));
+    });
+
+    it('centers on a single hex, or within an area', () => {
+      const graph = graphOf([
+        'at: "1120 0404", label: "Off and on"',
+        'at: "0202 - 0402 - 0404 - 0204 fill", label: "Block"',
+      ]);
+      const centerOf = (l: string) => graph.hexes.find((h) => h.label === l)?.center;
+      const [single, block] = graph.mapLabels;
+      expect(single).toMatchObject({ text: 'Off and on', position: centerOf('0404') });
+      expect(single.path).toBeUndefined();
+      expect(block).toMatchObject({ text: 'Block', position: centerOf('0303') });
+      expect(block.path).toBeUndefined();
+    });
+
+    it('leaves out labels of terrain features and labels without hexes on the map', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: forest, label: "Wood"',
+        'at: "0909", label: "X"',
+      ]);
+      expect(graph.mapLabels).toEqual([]);
+    });
+  });
+
+  describe('region label anchors', () => {
+    it('anchors a region label at the hex deepest inside it', () => {
+      const graph = graphOf([
+        'at: "0202 - 0402 - 0404 - 0204 fill", terrain: water, label: "Lake"',
+        'at: "0405 0505", terrain: water',
+      ]);
+      const lake = only(regionsOf(graph, 'water'));
+      expect(lake.labels).toEqual(['Lake']);
+      expect(lake.labelAnchor).toEqual(graph.hexes.find((h) => h.label === '0303')?.center);
+    });
+
+    it('anchors a thin region on the hex nearest its middle', () => {
+      const graph = graphOf(['at: "0201 - 0205", terrain: forest']);
+      const wood = only(regionsOf(graph, 'forest'));
+      expect(wood.labelAnchor).toEqual(graph.hexes.find((h) => h.label === '0203')?.center);
+    });
+  });
+
   describe('Battle for Moscow', () => {
     const graph = buildRenderGraph(loadBattleForMoscow(), { hexSize: SIZE });
 

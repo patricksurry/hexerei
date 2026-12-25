@@ -14,6 +14,7 @@ import {
 import { findJunctions, withoutSharedTrack } from './path-topology.js';
 import { createRenderContext, type RenderContext } from './render-context.js';
 import { buildRenderGraph } from './render-graph.js';
+import { connectToShores } from './river-mouths.js';
 import { resolveStylePack } from './style-packs/index.js';
 import {
   type Attributes,
@@ -22,6 +23,7 @@ import {
   formatNumber,
   linePath,
   polygonPath,
+  smoothPath,
   textElement,
 } from './svg.js';
 import {
@@ -319,7 +321,7 @@ function solvePathLines(ctx: RenderContext): TerrainLine[] {
   const pinnedAnchors = new Map(
     [...settlementPositions(ctx)].filter(([hexId]) => pinSettlements || pinnedHexIds.has(hexId))
   );
-  return withoutSharedTrack(graph.hexPaths).map((path) => {
+  return withoutSharedTrack(connectToShores(graph.hexPaths, ctx)).map((path) => {
     // Edge terrain, such as a river, may also be traced hex by hex.
     const recipe = ctx.recipeFor(path.terrain, ['hex', 'edge']);
     return {
@@ -387,8 +389,12 @@ function renderLines(lines: TerrainLine[], ctx: RenderContext): string {
 const DEFAULT_SYMBOLS: Record<PointFeatureKind, PointSymbol> = {
   settlement: 'block',
   badge: 'disc',
+  landmark: 'disc',
   vertex: 'disc',
 };
+
+/** Point features drawn in full on the map, with their names beneath. */
+const PLACE_KINDS: PointFeatureKind[] = ['settlement', 'landmark', 'vertex'];
 
 /** Size of a settlement's patterned footprint relative to its hex. */
 const FOOTPRINT_SCALE = 0.62;
@@ -586,26 +592,56 @@ const MAJOR_LABEL_SIZE = 0.35;
 const MINOR_LABEL_SIZE = 0.26;
 const WATER_LABEL_SIZE = 0.26;
 const REGION_LABEL_SIZE = 0.23;
+const SEA_LABEL_SIZE = 0.34;
+const LANDSCAPE_LABEL_SIZE = 0.26;
+const MAP_LABEL_SIZE = 0.42;
+/** Letter spacing in ems: seas and countries are spread wide across the map. */
+const SEA_TRACKING = 0.12;
+const LANDSCAPE_TRACKING = 0.06;
+const MAP_LABEL_TRACKING = 0.3;
+/** Drop from an anchor to the baseline of text centered on it, in ems. */
+const CENTERING_DROP = 0.35;
+
+/** The recipe of seas and lakes, whose names are lettered in water blue. */
+const WATER_RECIPE = 'water';
+
+function labelStyle(
+  size: number,
+  attributes: Attributes,
+  { style, hexSize, detail }: RenderContext,
+  tracking = style.typography.labelTracking ?? 0
+): Attributes {
+  const fontSize = size * hexSize * detail.labelScale;
+  return {
+    'font-size': fontSize,
+    'letter-spacing': tracking > 0 ? tracking * fontSize : undefined,
+    fill: style.typography.labelColor,
+    ...attributes,
+  };
+}
 
 function renderLabel(
   text: string,
   at: Point,
   size: number,
   attributes: Attributes,
-  { style, hexSize, detail }: RenderContext
+  ctx: RenderContext,
+  tracking?: number
 ): string {
-  const { labelTracking = 0, labelColor } = style.typography;
-  const fontSize = size * hexSize * detail.labelScale;
-  return textElement(
-    {
-      ...at,
-      'font-size': fontSize,
-      'letter-spacing': labelTracking > 0 ? labelTracking * fontSize : undefined,
-      fill: labelColor,
-      ...attributes,
-    },
-    text
-  );
+  return textElement({ ...at, ...labelStyle(size, attributes, ctx, tracking) }, text);
+}
+
+/** Text centered on a point, rather than standing on it. */
+function renderCenteredLabel(
+  text: string,
+  { x, y }: Point,
+  size: number,
+  attributes: Attributes,
+  ctx: RenderContext,
+  tracking?: number
+): string {
+  const drop = CENTERING_DROP * size * ctx.hexSize * ctx.detail.labelScale;
+  return renderLabel(text, { x, y: y + drop }, size, attributes, ctx, tracking);
 }
 
 function labelAttributes({ style, hexSize }: RenderContext): Attributes {
@@ -634,7 +670,7 @@ function placeLabelPosition(feature: RenderPointFeature, ctx: RenderContext): Po
 }
 
 function renderPlaceLabels(ctx: RenderContext): string {
-  return visiblePoints(ctx, 'settlement', 'vertex')
+  return visiblePoints(ctx, ...PLACE_KINDS)
     .map((feature) => {
       const { label } = feature;
       const recipe = pointRecipe(feature, ctx);
@@ -652,7 +688,7 @@ function renderWaterLabels(lines: TerrainLine[], ctx: RenderContext): string {
   if (!ctx.detail.waterLabels) return '';
   const { points, style, hexSize, isVisible } = ctx;
   const obstacles = points
-    .filter(({ kind }) => kind === 'settlement')
+    .filter(({ kind }) => kind === 'settlement' || kind === 'landmark')
     .flatMap((feature) => [feature.position, placeLabelPosition(feature, ctx)]);
   const best = new Map<string, CurveLabel>();
   for (const { labels, curve } of lines.filter(({ recipe }) => recipe.waterway)) {
@@ -676,27 +712,44 @@ function renderWaterLabels(lines: TerrainLine[], ctx: RenderContext): string {
     .join('');
 }
 
-/** Where to name a region: on the edge above a defense line, or in the middle of a landscape. */
-function regionLabelPosition(region: RenderRegion, cells: Map<string, RenderHexCell>): Point {
-  const centers = region.hexIds.flatMap((id) => cells.get(id)?.center ?? []);
-  const middle = {
-    x: centers.reduce((sum, { x }) => sum + x, 0) / centers.length,
-    y: centers.reduce((sum, { y }) => sum + y, 0) / centers.length,
-  };
+/** The edge above a defense line or other overlay, where its name is lettered. */
+function crestOf({ outer }: RenderRegion): Point {
+  const top = outer.reduce((a, b) => (b.y < a.y ? b : a)).y;
+  const crest = outer.filter(({ y }) => y - top < 1e-6);
+  return { x: crest.reduce((sum, { x }) => sum + x, 0) / crest.length, y: top };
+}
+
+/** Overlays are named at tactical detail; landscapes once they are large enough to matter. */
+function isNamed({ modifier, hexIds }: RenderRegion, { detail }: RenderContext): boolean {
+  return modifier ? detail.regionLabels : hexIds.length >= detail.landscapeLabelMinHexes;
+}
+
+/** A defense line on its crest; a sea in italic water blue, other landscapes in muted italic. */
+function renderRegionLabel(label: string, region: RenderRegion, ctx: RenderContext): string {
+  const italic = { 'font-style': 'italic' };
   if (region.modifier) {
-    const top = region.outer.reduce((a, b) => (b.y < a.y ? b : a)).y;
-    const crest = region.outer.filter(({ y }) => y - top < 1e-6);
-    return { x: crest.reduce((sum, { x }) => sum + x, 0) / crest.length, y: top };
+    const position = crestOf(region);
+    if (!ctx.isVisible(position)) return '';
+    return renderLabel(label, position, REGION_LABEL_SIZE, { ...italic, 'fill-opacity': 0.8 }, ctx);
   }
-  // The middle of a crescent may lie outside it, so settle for its nearest hex.
-  const distance = ({ x, y }: Point) => Math.hypot(x - middle.x, y - middle.y);
-  return centers.reduce((a, b) => (distance(b) < distance(a) ? b : a));
+  if (!ctx.isVisible(region.labelAnchor)) return '';
+  if (ctx.recipeKeyOf(region.terrain) === WATER_RECIPE) {
+    const water = { ...italic, fill: ctx.style.typography.waterLabelColor };
+    return renderCenteredLabel(label, region.labelAnchor, SEA_LABEL_SIZE, water, ctx, SEA_TRACKING);
+  }
+  const muted = { ...italic, 'fill-opacity': 0.75 };
+  return renderCenteredLabel(
+    label,
+    region.labelAnchor,
+    LANDSCAPE_LABEL_SIZE,
+    muted,
+    ctx,
+    LANDSCAPE_TRACKING
+  );
 }
 
 /** Names each labeled region once, on its largest part. */
 function renderRegionLabels(ctx: RenderContext): string {
-  if (!ctx.detail.regionLabels) return '';
-  const cells = new Map(ctx.graph.hexes.map((cell) => [cell.id, cell]));
   const largest = new Map<string, RenderRegion>();
   for (const region of ctx.graph.regions) {
     for (const label of region.labels) {
@@ -705,11 +758,38 @@ function renderRegionLabels(ctx: RenderContext): string {
     }
   }
   return [...largest]
-    .map(([label, region]) => {
-      const position = regionLabelPosition(region, cells);
-      if (!ctx.isVisible(position)) return '';
-      const attributes = { 'font-style': 'italic', 'fill-opacity': 0.8 };
-      return renderLabel(label, position, REGION_LABEL_SIZE, attributes, ctx);
+    .filter(([, region]) => isNamed(region, ctx))
+    .map(([label, region]) => renderRegionLabel(label, region, ctx))
+    .join('');
+}
+
+/** Names of countries, seas and the like: along their line of hexes, or centered on them. */
+function renderMapLabels(ctx: RenderContext): string {
+  const attributes = { 'font-weight': 600, 'fill-opacity': 0.6 };
+  return ctx.graph.mapLabels
+    .map(({ id, text, path, position }) => {
+      if (!path) {
+        if (!ctx.isVisible(position)) return '';
+        return renderCenteredLabel(
+          text,
+          position,
+          MAP_LABEL_SIZE,
+          attributes,
+          ctx,
+          MAP_LABEL_TRACKING
+        );
+      }
+      if (!ctx.isVisible(...path)) return '';
+      // Lettered left to right, never upside down.
+      const line = path[0].x <= path[path.length - 1].x ? path : [...path].reverse();
+      const curve = ctx.defs.id(`curve-${id}`, (curveId) =>
+        element('path', { id: curveId, d: smoothPath(line), fill: 'none' })
+      );
+      return element(
+        'text',
+        labelStyle(MAP_LABEL_SIZE, attributes, ctx, MAP_LABEL_TRACKING),
+        element('textPath', { href: `#${curve}`, startOffset: '50%' }, escapeXml(text))
+      );
     })
     .join('');
 }
@@ -738,7 +818,7 @@ function renderLayers(ctx: RenderContext): string {
   const rivers = [...edgeLines, ...pathLines.filter(({ recipe }) => recipe.waterway)];
   const routes = pathLines.filter(({ recipe }) => !recipe.waterway);
   const cells = graph.hexes.filter(({ center }) => isVisible(center));
-  const settlements = visiblePoints(ctx, 'settlement', 'vertex');
+  const settlements = visiblePoints(ctx, ...PLACE_KINDS);
   const showCoords = detail.coords && style.grid.showCoords;
 
   return join(
@@ -762,7 +842,12 @@ function renderLayers(ctx: RenderContext): string {
     layer('badges', renderBadges(ctx)),
     layer(
       'labels',
-      renderRegionLabels(ctx) + renderWaterLabels(rivers, ctx) + renderPlaceLabels(ctx),
+      join(
+        renderMapLabels(ctx),
+        renderRegionLabels(ctx),
+        renderWaterLabels(rivers, ctx),
+        renderPlaceLabels(ctx)
+      ),
       labelAttributes(ctx)
     ),
     layer('furniture', renderFurniture(ctx))

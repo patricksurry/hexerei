@@ -143,6 +143,7 @@ export const classicStyle: StylePack = {
         strokeWidth: 0.14,
         over: [{ stroke: '#7ec0e6', width: 0.06 }],
         waterway: true,
+        connectsTo: ['water'],
       },
     ],
     ['cliff', { stroke: '#6b4a2b', strokeWidth: 0.09 }],
@@ -153,6 +154,7 @@ export const classicStyle: StylePack = {
     ['soviet_setup', { symbol: 'star', fill: '#c82820', opacity: 0.62, symbolSize: 0.17 }],
     ['bridge', { symbol: 'bridge', fill: '#f5f2e8', stroke: INK, symbolSize: 0.18 }],
     ['tower', { symbol: 'disc', fill: '#8c3c3c', stroke: INK, symbolSize: 0.12 }],
+    ['oil_field', { symbol: 'derrick', fill: '#1f1d1a', stroke: INK, symbolSize: 0.2 }],
   ]),
   terrainAliases: commonAliases(),
 

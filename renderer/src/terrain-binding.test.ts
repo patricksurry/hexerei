@@ -2,7 +2,7 @@ import { MapModel } from '@hexmap/canvas';
 import { describe, expect, it } from 'vitest';
 import { buildRenderGraph } from './render-graph.js';
 import { createStylePack } from './style-packs/index.js';
-import { bindTerrain } from './terrain-binding.js';
+import { bindRecipeKeys, bindTerrain } from './terrain-binding.js';
 import type { RenderOptions } from './types.js';
 
 const graph = buildRenderGraph(
@@ -49,5 +49,21 @@ describe('bindTerrain', () => {
     expect(recipeFor('plainest').fill).toMatch(/^#/);
     expect(recipeFor('undeclared')).toEqual(recipeFor('plainest'));
     expect(recipeFor('constructor')).toEqual(recipeFor('plainest'));
+  });
+});
+
+describe('bindRecipeKeys', () => {
+  const keyOf = (terrain: string, options: RenderOptions = {}) =>
+    bindRecipeKeys(style, options)(terrain);
+
+  it('names the recipe of the pack that a terrain is drawn with', () => {
+    expect(keyOf('forest')).toBe('forest');
+    expect(keyOf('woods')).toBe('forest');
+    expect(keyOf('forest', { terrainMap: { forest: 'lake' } })).toBe('water');
+  });
+
+  it('names nothing for terrain the pack does not know', () => {
+    expect(keyOf('lava')).toBeUndefined();
+    expect(keyOf('constructor')).toBeUndefined();
   });
 });

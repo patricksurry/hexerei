@@ -233,6 +233,26 @@ function bridge({ at, radius, fill, stroke = DEFAULT_INK }: SymbolMark): string 
   );
 }
 
+/** An oil derrick: a tapering lattice tower standing on a dark pool. */
+function derrick({ at, radius, fill, stroke = fill, opacity }: SymbolMark): string {
+  const p = localFrame(at, radius);
+  const height = [1, 0.35, -0.3, -0.85];
+  const halfWidth = (y: number) => 0.18 + 0.3 * ((y + 1) / 2);
+  const legs = [polyline([p(-0.48, 1), p(-0.12, -1)]), polyline([p(0.48, 1), p(0.12, -1)])];
+  const bars = height.map((y) => linePath(p(-halfWidth(y), y), p(halfWidth(y), y)));
+  const braces = height
+    .slice(1)
+    .map((y, i) => linePath(p(-halfWidth(height[i]), height[i]), p(halfWidth(y), y)));
+  const ink = { stroke, 'stroke-width': 0.13 * radius, 'stroke-linecap': 'round' };
+  return element(
+    'g',
+    { 'data-part': 'derrick', opacity },
+    element('ellipse', { cx: at.x, cy: p(0, 1).y, rx: 0.7 * radius, ry: 0.2 * radius, fill }) +
+      element('path', { d: [...legs, ...bars, ...braces].join(''), fill: 'none', ...ink }) +
+      element('path', { d: polygonPath([p(-0.2, -1.12), p(0.2, -1.12), p(0, -1.35)]), fill })
+  );
+}
+
 const POINT_SYMBOLS: Record<PointSymbol, (mark: SymbolMark) => string> = {
   buildings,
   block,
@@ -241,6 +261,7 @@ const POINT_SYMBOLS: Record<PointSymbol, (mark: SymbolMark) => string> = {
   star,
   disc,
   bridge,
+  derrick,
 };
 
 const DEFAULT_SYMBOL_SIZE = 0.16;

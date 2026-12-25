@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildRenderGraph } from './render-graph.js';
 import { createStylePack, STYLE_PACKS } from './style-packs/index.js';
 import { renderSvg, resolveDetailLevel } from './svg-renderer.js';
-import { distance, graphOf, loadBattleForMoscow } from './test-fixtures.js';
+import { distance, graphOf, loadBattleForMoscow, SIZE } from './test-fixtures.js';
 import type {
   DetailLevel,
   OutlineMode,
@@ -619,6 +619,200 @@ features:
       expect(auto(24)).toBe(fixed('operational'));
       expect(auto(60)).toBe(fixed('tactical'));
       expect(auto()).toBe(fixed('tactical'));
+    });
+  });
+
+  describe('landmarks', () => {
+    const at = (detail: DetailLevel, features: string[], id = 'classic') =>
+      render(graphOf(features), id, { detail });
+    /** Mean of the coordinates of the paths in an element. */
+    const centerOfPaths = (element: Element | null | undefined): Point => {
+      const numbers = [...(element?.querySelectorAll('path') ?? [])].flatMap(
+        (path) =>
+          path
+            .getAttribute('d')
+            ?.match(/-?[\d.]+/g)
+            ?.map(Number) ?? []
+      );
+      const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+      return {
+        x: mean(numbers.filter((_, i) => i % 2 === 0)),
+        y: mean(numbers.filter((_, i) => i % 2 === 1)),
+      };
+    };
+
+    it.each(Object.keys(STYLE_PACKS))('draws an oil field as a named derrick in %s', (id) => {
+      const document = at('operational', ['at: "0202", terrain: oil_field, label: "Ploesti"'], id);
+      expect(countIn(document, '[data-layer=settlements] [data-part=derrick]')).toBe(1);
+      expect(textsIn(document, 'labels')).toEqual(['Ploesti']);
+      expect(layer(document, 'terrain')).toBeNull();
+      expect(layer(document, 'modifiers')).toBeNull();
+    });
+
+    it('keeps the derrick upright on its hex', () => {
+      const graph = graphOf(['at: "0202", terrain: oil_field']);
+      const center = graph.hexes.find((hex) => hex.label === '0202')?.center;
+      const derrick = render(graph).querySelector('[data-part=derrick]');
+      expect(distance(centerOfPaths(derrick), center ?? { x: 0, y: 0 })).toBeLessThan(0.1 * SIZE);
+    });
+
+    it('sets a landmark beside a settlement in the same hex', () => {
+      const graph = graphOf([
+        'at: "0202", terrain: city, label: "Grozny"',
+        'at: "0202", terrain: oil_field',
+      ]);
+      const center = graph.hexes.find((hex) => hex.label === '0202')?.center;
+      const derrick = render(graph).querySelector('[data-part=derrick]');
+      expect(distance(centerOfPaths(derrick), center ?? { x: 0, y: 0 })).toBeGreaterThan(
+        0.3 * SIZE
+      );
+    });
+
+    it('names a landmark at overview only when it is an objective', () => {
+      const plain = at('overview', ['at: "0202", terrain: oil_field, label: "Ploesti"']);
+      expect(textsIn(plain, 'labels')).toEqual([]);
+      const objective = at('overview', [
+        'at: "0202", terrain: oil_field, label: "Ploesti", tags: victory',
+      ]);
+      expect(textsIn(objective, 'labels')).toEqual(['Ploesti']);
+    });
+  });
+
+  describe('region labels', () => {
+    const lake = 'at: "0202 - 0402 - 0404 - 0204 fill", terrain: water, label: "Lake"';
+    const labelNamed = (document: Document, text: string) =>
+      [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])].find(
+        (t) => t.textContent === text
+      );
+
+    it('letters a named lake in italic water blue at its deepest hex', () => {
+      const graph = graphOf([lake]);
+      const label = labelNamed(render(graph, 'classic', { detail: 'operational' }), 'Lake');
+      const anchor = graph.regions.find((r) => r.terrain === 'water')?.labelAnchor;
+      expect(label?.getAttribute('fill')).toBe(STYLE_PACKS.classic.typography.waterLabelColor);
+      expect(label?.getAttribute('font-style')).toBe('italic');
+      expect(Number(label?.getAttribute('x'))).toBeCloseTo(anchor?.x ?? Number.NaN, 1);
+      expect(Number(label?.getAttribute('y'))).toBeGreaterThan((anchor?.y ?? 0) - SIZE * 0.3);
+      expect(Number(label?.getAttribute('y'))).toBeLessThan((anchor?.y ?? 0) + SIZE * 0.3);
+    });
+
+    it('letters named marshes, mountains and forests in the ink of the map', () => {
+      const graph = graphOf([
+        'at: "0101", terrain: swamp, label: "Fen"',
+        'at: "0303", terrain: mountain, label: "Alps"',
+        'at: "0505", terrain: forest, label: "Wood"',
+      ]);
+      const document = render(graph, 'classic', { detail: 'operational' });
+      for (const name of ['Fen', 'Alps', 'Wood']) {
+        const label = labelNamed(document, name);
+        expect(label?.getAttribute('fill')).toBe(STYLE_PACKS.classic.typography.labelColor);
+        expect(label?.getAttribute('font-style')).toBe('italic');
+      }
+    });
+
+    it('keeps only the names of large regions at overview detail', () => {
+      const graph = graphOf([
+        'at: "0101 - 0501 - 0505 - 0105 fill", terrain: water, label: "Sea"',
+        'at: "0303", terrain: forest, label: "Copse"',
+      ]);
+      expect(textsIn(render(graph, 'classic', { detail: 'overview' }), 'labels')).toEqual(['Sea']);
+      expect(textsIn(render(graph, 'classic', { detail: 'operational' }), 'labels')).toEqual(
+        expect.arrayContaining(['Sea', 'Copse'])
+      );
+    });
+  });
+
+  describe('label-only features', () => {
+    const textPathOf = (document: Document, text: string) =>
+      [...document.querySelectorAll('[data-layer=labels] textPath')].find(
+        (t) => t.textContent === text
+      );
+    const curveOf = (document: Document, textPath: Element | undefined) =>
+      document.getElementById(textPath?.getAttribute('href')?.slice(1) ?? '');
+
+    it('letters a line of hexes along a curve, left to right', () => {
+      for (const at of ['0103 - 0503', '0503 - 0103']) {
+        const graph = graphOf([`at: "${at}", label: "GERMANY"`]);
+        const document = render(graph, 'classic', { detail: 'overview' });
+        const textPath = textPathOf(document, 'GERMANY');
+        expect(textPath?.getAttribute('startOffset')).toBe('50%');
+        const d = curveOf(document, textPath)?.getAttribute('d') ?? '';
+        const [startX] = d.match(/-?[\d.]+/g)?.map(Number) ?? [];
+        const xs = graph.mapLabels[0].path?.map((p) => p.x) ?? [];
+        expect(startX).toBeCloseTo(Math.min(...xs), 1);
+      }
+    });
+
+    it('centers the text of a single hex or area on it', () => {
+      const graph = graphOf(['at: "0404", label: "Pripet Marshes"']);
+      const center = graph.hexes.find((hex) => hex.label === '0404')?.center;
+      const label = layer(
+        render(graph, 'classic', { detail: 'overview' }),
+        'labels'
+      )?.querySelector('text');
+      expect(label?.textContent).toBe('Pripet Marshes');
+      expect(Number(label?.getAttribute('x'))).toBeCloseTo(center?.x ?? Number.NaN, 1);
+    });
+
+    it('leaves out labels outside the view', () => {
+      const graph = graphOf(['at: "0505", label: "Far"']);
+      const corner = graph.hexes.find((hex) => hex.label === '0101')?.center ?? { x: 0, y: 0 };
+      const viewRect = {
+        minX: corner.x - 1,
+        minY: corner.y - 1,
+        maxX: corner.x + 1,
+        maxY: corner.y + 1,
+      };
+      expect(textsIn(render(graph, 'classic', { viewRect }), 'labels')).toEqual([]);
+    });
+  });
+
+  describe('river mouths', () => {
+    const ends = (graph: RenderGraph, style: StylePack | string = 'classic') => {
+      const d = layer(render(graph, style), 'edges')?.querySelector('path')?.getAttribute('d');
+      const numbers = d?.match(/-?[\d.]+/g)?.map(Number) ?? [];
+      return {
+        start: { x: numbers[0], y: numbers[1] },
+        end: { x: numbers[numbers.length - 2], y: numbers[numbers.length - 1] },
+      };
+    };
+    const shore = (graph: RenderGraph, land: string, water: string): Point => {
+      const centerOf = (l: string) => graph.hexes.find((hex) => hex.label === l)?.center;
+      const [a, b] = [centerOf(land), centerOf(water)];
+      return { x: ((a?.x ?? 0) + (b?.x ?? 0)) / 2, y: ((a?.y ?? 0) + (b?.y ?? 0)) / 2 };
+    };
+
+    it('runs a river on to the shore of the water it ends beside', () => {
+      const graph = graphOf(['at: "0305", terrain: water', 'at: "0302 - 0304", terrain: river']);
+      expect(distance(ends(graph).end, shore(graph, '0304', '0305'))).toBeLessThan(0.02 * SIZE);
+    });
+
+    it('runs a river from the shore of the water it starts beside', () => {
+      const graph = graphOf(['at: "0305", terrain: water', 'at: "0304 - 0302", terrain: river']);
+      expect(distance(ends(graph).start, shore(graph, '0304', '0305'))).toBeLessThan(0.02 * SIZE);
+    });
+
+    it('heads for the shore straight ahead when several are near', () => {
+      const graph = graphOf([
+        'at: "0305 0404 0405 0204 0205", terrain: water',
+        'at: "0302 - 0304", terrain: river',
+      ]);
+      expect(distance(ends(graph).end, shore(graph, '0304', '0305'))).toBeLessThan(0.02 * SIZE);
+    });
+
+    it('leaves alone rivers with an explicit exit, rivers in the water, and other styles', () => {
+      const away = (graph: RenderGraph, style?: StylePack) =>
+        distance(ends(graph, style).end, shore(graph, '0304', '0305'));
+      const exit = graphOf([
+        'at: "0305", terrain: water',
+        'at: "0302 - 0304 - 0304/SW", terrain: river',
+      ]);
+      expect(away(exit)).toBeGreaterThan(0.3 * SIZE);
+      const wet = graphOf(['at: "0304 0305", terrain: water', 'at: "0302 - 0304", terrain: river']);
+      expect(away(wet)).toBeGreaterThan(0.3 * SIZE);
+      const plain = graphOf(['at: "0305", terrain: water', 'at: "0302 - 0304", terrain: river']);
+      const unconnected = createStylePack('classic', { terrain: { river: { connectsTo: [] } } });
+      expect(away(plain, unconnected)).toBeGreaterThan(0.3 * SIZE);
     });
   });
 

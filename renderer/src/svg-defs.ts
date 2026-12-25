@@ -13,11 +13,16 @@ export class SvgDefs {
   /** `prefix` keeps IDs apart when several maps are inlined in the same page. */
   constructor(private readonly prefix: string) {}
 
-  /** Adds a definition unless it exists already, and returns a `url(#...)` reference to it. */
-  reference(name: string, build: (id: string) => string): string {
+  /** Adds a definition unless it exists already, and returns its ID. */
+  id(name: string, build: (id: string) => string): string {
     const id = toId(`${this.prefix}-${name}`);
     if (!this.markup.has(id)) this.markup.set(id, build(id));
-    return `url(#${id})`;
+    return id;
+  }
+
+  /** Adds a definition unless it exists already, and returns a `url(#...)` reference to it. */
+  reference(name: string, build: (id: string) => string): string {
+    return `url(#${this.id(name, build)})`;
   }
 
   toString(): string {

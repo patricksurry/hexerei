@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { element, polygonPath, textElement } from './svg.js';
+import { element, polygonPath, smoothPath, textElement } from './svg.js';
 
 describe('element', () => {
   it('writes attributes in order, leaving out undefined ones', () => {
@@ -42,5 +42,25 @@ describe('polygonPath', () => {
       { x: 0, y: 5 },
     ];
     expect(polygonPath(ring)).toBe('M0 0L1.23 0L0 5Z');
+  });
+});
+
+describe('smoothPath', () => {
+  it('rounds the corners of a polyline, through its ends and the middles of its sides', () => {
+    const points = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+    ];
+    expect(smoothPath(points)).toBe('M0 0L5 0Q10 0 10 5L10 10');
+  });
+
+  it('draws two points as a straight line', () => {
+    expect(
+      smoothPath([
+        { x: 0, y: 0 },
+        { x: 4, y: 2 },
+      ])
+    ).toBe('M0 0L4 2');
   });
 });

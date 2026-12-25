@@ -26,17 +26,32 @@ function advisoryRecipe(style: TerrainStyle): TerrainVisualRecipe {
   };
 }
 
+/** Finds the key of the style pack's recipe for a terrain key, if the pack has one. */
+export type RecipeKeyBinder = (terrain: string) => string | undefined;
+
+/** Binds terrain keys to recipe keys: by terrainMap first, then the pack itself, then aliases. */
+export function bindRecipeKeys(
+  { terrain: recipes, terrainAliases }: StylePack,
+  { terrainMap }: RenderOptions
+): RecipeKeyBinder {
+  const packKey = (key: string): string | undefined => {
+    if (ownValue(recipes, key)) return key;
+    const alias = ownValue(terrainAliases, key);
+    return alias !== undefined && ownValue(recipes, alias) ? alias : undefined;
+  };
+  return (terrain) => packKey(ownValue(terrainMap, terrain) ?? '') ?? packKey(terrain);
+}
+
 /** Binds a map's own terrain vocabulary to the recipes of a style pack. */
 export function bindTerrain(
   graph: RenderGraph,
-  { terrain: recipes, terrainAliases }: StylePack,
-  { terrainMap }: RenderOptions
+  style: StylePack,
+  options: RenderOptions
 ): TerrainBinder {
-  const packRecipe = (key: string): TerrainVisualRecipe | undefined =>
-    ownValue(recipes, key) ?? ownValue(recipes, ownValue(terrainAliases, key) ?? '');
+  const recipeKeyOf = bindRecipeKeys(style, options);
 
   return (terrain, geometries) => {
-    const mapped = packRecipe(ownValue(terrainMap, terrain) ?? '') ?? packRecipe(terrain);
+    const mapped = ownValue(style.terrain, recipeKeyOf(terrain) ?? '');
     if (mapped) return mapped;
     const advisory = geometries
       .map((geometry) => ownValue(graph.terrainStyles[geometry], terrain))

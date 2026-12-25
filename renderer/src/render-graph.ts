@@ -1,5 +1,6 @@
 import type { FeatureItem, MapModel } from '@hexmap/canvas';
 import { type GeometryType, Hex, type TerrainStyle } from '@hexmap/core';
+import { ownValue } from './own-value.js';
 import { boundsOf, signedArea } from './polygon.js';
 import type {
   Point,
@@ -9,6 +10,7 @@ import type {
   RenderHexCell,
   RenderHexPath,
   RenderHexside,
+  RenderMapLabel,
   RenderOutline,
   RenderPointFeature,
   RenderRegion,
@@ -21,20 +23,25 @@ export interface RenderGraphOptions {
 
 const DEFAULT_HEX_SIZE = 44;
 
-/** Terrain keys drawn as a settlement symbol rather than as an area. */
+/** Point terrain keys drawn as a settlement symbol; for maps without `kind`, also area keys. */
 const SETTLEMENT_KEY = /(^|_)(city|town|village)$/;
 
-/** Terrain keys drawn as a small overlay badge rather than as an area. */
+/** Point terrain keys drawn as a small overlay badge; for maps without `kind`, also area keys. */
 const BADGE_KEY = /(^|_)setup$/;
 
 /** How hex-geometry terrain is drawn. */
 type HexTerrainRole = 'area' | 'path' | Exclude<PointFeatureKind, 'vertex'>;
 
-/** Shared inputs of the extraction passes. */
-interface GraphContext {
-  model: MapModel;
+/** Where things are in world space. */
+interface Geometry {
   size: number;
   top: Hex.HexOrientation;
+}
+
+/** Shared inputs of the extraction passes. */
+interface GraphContext extends Geometry {
+  model: MapModel;
+  roleOf(terrain: string): HexTerrainRole;
 }
 
 type VertexPair = [string, string];
@@ -42,7 +49,7 @@ type VertexPair = [string, string];
 // --- Geometry helpers -------------------------------------------------------
 
 /** World position of a vertex, depending only on its ID so shared vertices match exactly. */
-function vertexPosition(vertexId: string, { size, top }: GraphContext): Point {
+function vertexPosition(vertexId: string, { size, top }: Geometry): Point {
   const centers = Hex.parseVertexId(vertexId).map((hex) => Hex.hexToPixel(hex, size, top));
   return {
     x: centers.reduce((sum, p) => sum + p.x, 0) / centers.length,
@@ -56,7 +63,7 @@ function edgeVertexIds(hex: Hex.Cube, direction: number, top: Hex.HexOrientation
   return [Hex.getCanonicalVertexId(hex, from, top), Hex.getCanonicalVertexId(hex, to, top)];
 }
 
-function createHexside(edgeId: string, [from, to]: VertexPair, ctx: GraphContext): RenderHexside {
+function createHexside(edgeId: string, [from, to]: VertexPair, ctx: Geometry): RenderHexside {
   const a = vertexPosition(from, ctx);
   const b = vertexPosition(to, ctx);
   return { edgeId, a, b, midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
@@ -66,7 +73,7 @@ function createHexside(edgeId: string, [from, to]: VertexPair, ctx: GraphContext
 function hexsideOf(
   hexId: string,
   edgeId: string | undefined,
-  ctx: GraphContext
+  ctx: Geometry
 ): RenderHexside | undefined {
   if (edgeId === undefined) return undefined;
   const hex = Hex.hexFromId(hexId);
@@ -75,15 +82,42 @@ function hexsideOf(
   return createHexside(edgeId, edgeVertexIds(hex, direction, ctx.top), ctx);
 }
 
+/** The hexside that a hex shares with its neighbor, as seen from the hex. */
+export function hexsideBetween(
+  { hexSize, orientation }: RenderGraph,
+  hexId: string,
+  neighborId: string
+): RenderHexside | undefined {
+  const edgeId = Hex.getCanonicalBoundaryId(Hex.hexFromId(hexId), Hex.hexFromId(neighborId));
+  return hexsideOf(hexId, edgeId, { size: hexSize, top: orientation });
+}
+
 // --- Features ---------------------------------------------------------------
 
+function pointRoleByName(terrain: string): HexTerrainRole | undefined {
+  if (SETTLEMENT_KEY.test(terrain)) return 'settlement';
+  if (BADGE_KEY.test(terrain)) return 'badge';
+  return undefined;
+}
+
+/** Follows the declared kind; names decide what kind of point, and stand in for a missing kind. */
 function hexTerrainRole(terrain: string, model: MapModel): HexTerrainRole {
   const def = model.terrainDefs('hex').get(terrain);
   // Edge terrain (e.g. a river) traced hex by hex is a line through those hexes, not an area.
-  if (def?.path || (!def && model.terrainDefs('edge').has(terrain))) return 'path';
-  if (SETTLEMENT_KEY.test(terrain)) return 'settlement';
-  if (BADGE_KEY.test(terrain)) return 'badge';
-  return 'area';
+  if (!def)
+    return model.terrainDefs('edge').has(terrain) ? 'path' : (pointRoleByName(terrain) ?? 'area');
+  if (def.kind === 'path') return 'path';
+  if (def.kind === 'point') return pointRoleByName(terrain) ?? 'landmark';
+  const declared = ownValue(model.document.getTerrain().hex ?? {}, terrain)?.kind;
+  return declared === 'area' ? 'area' : (pointRoleByName(terrain) ?? 'area');
+}
+
+function memoize<T>(compute: (key: string) => T): (key: string) => T {
+  const known = new Map<string, T>();
+  return (key) => {
+    if (!known.has(key)) known.set(key, compute(key));
+    return known.get(key) as T;
+  };
 }
 
 function terrainFeatures(model: MapModel, geometry: FeatureItem['geometryType']): FeatureItem[] {
@@ -103,10 +137,10 @@ function groupByTerrain(features: FeatureItem[]): Map<string, FeatureItem[]> {
 // --- Hex cells --------------------------------------------------------------
 
 /** Records each area and badge feature on the cells it covers; later base terrain wins. */
-function applyTerrain(cells: Map<string, RenderHexCell>, model: MapModel): void {
+function applyTerrain(cells: Map<string, RenderHexCell>, { model, roleOf }: GraphContext): void {
   for (const { terrain, hexIds } of terrainFeatures(model, 'hex')) {
-    const role = hexTerrainRole(terrain, model);
-    if (role === 'path' || role === 'settlement') continue;
+    const role = roleOf(terrain);
+    if (role !== 'area' && role !== 'badge') continue;
     const isModifier = role === 'badge' || model.terrainDefs('hex').get(terrain)?.modifier === true;
     for (const cell of hexIds.flatMap((id) => cells.get(id) ?? [])) {
       if (!isModifier) cell.baseTerrain = terrain;
@@ -115,7 +149,8 @@ function applyTerrain(cells: Map<string, RenderHexCell>, model: MapModel): void 
   }
 }
 
-function buildHexCells({ model, size, top }: GraphContext): RenderHexCell[] {
+function buildHexCells(ctx: GraphContext): RenderHexCell[] {
+  const { model, size, top } = ctx;
   const { labelFormat, orientation, firstCol, firstRow } = model.grid;
   const cells = new Map<string, RenderHexCell>();
   for (const { id, elevation } of model.mesh.getAllHexes()) {
@@ -130,11 +165,16 @@ function buildHexCells({ model, size, top }: GraphContext): RenderHexCell[] {
       elevation,
     });
   }
-  applyTerrain(cells, model);
+  applyTerrain(cells, ctx);
   return [...cells.values()];
 }
 
 // --- Regions ----------------------------------------------------------------
+
+function neighborIds(hexId: string): string[] {
+  const hex = Hex.hexFromId(hexId);
+  return Array.from({ length: 6 }, (_, direction) => Hex.hexId(Hex.hexNeighbor(hex, direction)));
+}
 
 /** Removes and returns the hexes connected to `start` from `pool`. */
 function takeConnected(start: string, pool: Set<string>): Set<string> {
@@ -142,9 +182,7 @@ function takeConnected(start: string, pool: Set<string>): Set<string> {
   pool.delete(start);
   // A Set iterates over members added during the loop, so it doubles as the work queue.
   for (const id of connected) {
-    const hex = Hex.hexFromId(id);
-    for (let direction = 0; direction < 6; direction++) {
-      const neighborId = Hex.hexId(Hex.hexNeighbor(hex, direction));
+    for (const neighborId of neighborIds(id)) {
       if (pool.delete(neighborId)) connected.add(neighborId);
     }
   }
@@ -205,7 +243,7 @@ interface TerrainArea {
 }
 
 /** All hexes of each area terrain, whether or not they are contiguous. */
-function collectAreas(cells: RenderHexCell[], model: MapModel): Map<string, TerrainArea> {
+function collectAreas(cells: RenderHexCell[], { roleOf }: GraphContext): Map<string, TerrainArea> {
   const areas = new Map<string, TerrainArea>();
   const addToArea = (terrain: string, modifier: boolean, hexId: string) => {
     const area = areas.get(terrain);
@@ -215,10 +253,44 @@ function collectAreas(cells: RenderHexCell[], model: MapModel): Map<string, Terr
   for (const { id, baseTerrain, modifiers } of cells) {
     if (baseTerrain !== undefined) addToArea(baseTerrain, false, id);
     for (const terrain of modifiers) {
-      if (hexTerrainRole(terrain, model) === 'area') addToArea(terrain, true, id);
+      if (roleOf(terrain) === 'area') addToArea(terrain, true, id);
     }
   }
   return areas;
+}
+
+/** Steps from each of `hexIds` to the nearest hex outside them. */
+function depthsWithin(hexIds: Set<string>): Map<string, number> {
+  const depths = new Map<string, number>();
+  for (const id of hexIds) {
+    if (neighborIds(id).some((neighbor) => !hexIds.has(neighbor))) depths.set(id, 1);
+  }
+  // A Map iterates over entries added during the loop, so it doubles as the work queue.
+  for (const [id, depth] of depths) {
+    for (const neighbor of neighborIds(id)) {
+      if (hexIds.has(neighbor) && !depths.has(neighbor)) depths.set(neighbor, depth + 1);
+    }
+  }
+  return depths;
+}
+
+/** Center of the hex deepest inside `hexIds`; of equally deep ones, that nearest their middle. */
+function innermostCenter(hexIds: Iterable<string>, { size, top }: Geometry): Point {
+  const ids = new Set(hexIds);
+  const depths = depthsWithin(ids);
+  const centers = [...ids].map((id) => ({
+    center: Hex.hexToPixel(Hex.hexFromId(id), size, top),
+    depth: depths.get(id) ?? 0,
+  }));
+  const middle = {
+    x: centers.reduce((sum, { center }) => sum + center.x, 0) / centers.length,
+    y: centers.reduce((sum, { center }) => sum + center.y, 0) / centers.length,
+  };
+  const remoteness = ({ x, y }: Point) => Math.hypot(x - middle.x, y - middle.y);
+  return centers.reduce((best, candidate) => {
+    if (candidate.depth !== best.depth) return candidate.depth > best.depth ? candidate : best;
+    return remoteness(candidate.center) < remoteness(best.center) ? candidate : best;
+  }).center;
 }
 
 /** Distinct labels of the features that touch any of `hexIds`. */
@@ -230,7 +302,7 @@ function labelsWithin(hexIds: Set<string>, features: FeatureItem[]): string[] {
 function buildRegions(cells: RenderHexCell[], ctx: GraphContext): RenderRegion[] {
   const featuresByTerrain = groupByTerrain(terrainFeatures(ctx.model, 'hex'));
   const regions: RenderRegion[] = [];
-  for (const [terrain, { modifier, hexIds: pool }] of collectAreas(cells, ctx.model)) {
+  for (const [terrain, { modifier, hexIds: pool }] of collectAreas(cells, ctx)) {
     for (const { hexIds, outer, holes } of outlineAreas(pool, ctx)) {
       const [firstHexId] = hexIds;
       regions.push({
@@ -241,6 +313,7 @@ function buildRegions(cells: RenderHexCell[], ctx: GraphContext): RenderRegion[]
         hexIds: [...hexIds],
         outer,
         holes,
+        labelAnchor: innermostCenter(hexIds, ctx),
       });
     }
   }
@@ -367,7 +440,7 @@ function buildHexPaths(ctx: GraphContext): RenderHexPath[] {
   const paths: RenderHexPath[] = [];
   for (const feature of terrainFeatures(model, 'hex')) {
     const { terrain, label, segments = [], segmentExits } = feature;
-    if (hexTerrainRole(terrain, model) !== 'path') continue;
+    if (ctx.roleOf(terrain) !== 'path') continue;
 
     segments.forEach((hexIds, i) => {
       const exits = segmentExits?.[i];
@@ -397,11 +470,17 @@ function buildHexPaths(ctx: GraphContext): RenderHexPath[] {
 
 // --- Point features ---------------------------------------------------------
 
-function pointFeatureKind(feature: FeatureItem, model: MapModel): PointFeatureKind | undefined {
+function pointFeatureKind(feature: FeatureItem, ctx: GraphContext): PointFeatureKind | undefined {
   if (feature.geometryType === 'vertex') return 'vertex';
   if (feature.geometryType !== 'hex') return undefined;
-  const role = hexTerrainRole(feature.terrain, model);
-  return role === 'settlement' || role === 'badge' ? role : undefined;
+  const role = ctx.roleOf(feature.terrain);
+  return role === 'area' || role === 'path' ? undefined : role;
+}
+
+/** Whether a later point of this terrain replaces the earlier exclusive point in its hex. */
+function isExclusivePoint(terrain: string, model: MapModel): boolean {
+  const def = model.terrainDefs('hex').get(terrain);
+  return def?.kind === 'point' && !def.modifier;
 }
 
 function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPointFeature[] {
@@ -411,10 +490,13 @@ function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPo
     Hex.parseVertexId(id).some((hex) => centers.has(Hex.hexId(hex)));
 
   const points = new Map<string, RenderPointFeature>();
+  /** The ID of the exclusive point in each hex. */
+  const exclusive = new Map<string, string>();
   for (const feature of model.features) {
     const { terrain, label, tags, hexIds, vertexIds } = feature;
-    const kind = terrain ? pointFeatureKind(feature, model) : undefined;
+    const kind = terrain ? pointFeatureKind(feature, ctx) : undefined;
     if (!kind) continue;
+    const replaces = kind !== 'vertex' && isExclusivePoint(terrain, model);
 
     const locationIds =
       kind === 'vertex' ? vertexIds.filter(vertexOnMap) : hexIds.filter((id) => centers.has(id));
@@ -427,11 +509,45 @@ function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPo
         existing.label ??= ownLabel;
         return;
       }
+      if (replaces) {
+        points.delete(exclusive.get(locationId) ?? '');
+        exclusive.set(locationId, id);
+      }
       const position = centers.get(locationId) ?? vertexPosition(locationId, ctx);
       points.set(id, { id, kind, terrain, locationId, position, label: ownLabel, tags });
     });
   }
   return [...points.values()];
+}
+
+// --- Label-only features ----------------------------------------------------
+
+/** The hexes of a feature in order, when they form a single open line on the map. */
+function lineOf({ segments = [] }: FeatureItem, onMap: (id: string) => boolean): string[] {
+  const [line, ...others] = segments;
+  const isOpenLine = line && others.length === 0 && line[0] !== line[line.length - 1];
+  const hexIds = isOpenLine ? line.filter(onMap) : [];
+  return hexIds.length > 1 ? hexIds : [];
+}
+
+function buildMapLabels(cells: RenderHexCell[], ctx: GraphContext): RenderMapLabel[] {
+  const centers = new Map(cells.map(({ id, center }) => [id, center]));
+  const onMap = (id: string) => centers.has(id);
+  return ctx.model.features.flatMap((feature): RenderMapLabel[] => {
+    const { terrain, label, geometryType, index } = feature;
+    const hexIds = feature.hexIds.filter(onMap);
+    if (terrain !== '' || !label || geometryType !== 'hex' || hexIds.length === 0) return [];
+    const line = lineOf(feature, onMap).flatMap((id) => centers.get(id) ?? []);
+    return [
+      {
+        id: `label:${index}`,
+        text: label,
+        hexIds,
+        path: line.length > 0 ? line : undefined,
+        position: innermostCenter(hexIds, ctx),
+      },
+    ];
+  });
 }
 
 // --- Map information --------------------------------------------------------
@@ -455,7 +571,12 @@ function creditsLine({ designer, publisher, date }: MapModel['metadata']): strin
 export function buildRenderGraph(model: MapModel, options: RenderGraphOptions = {}): RenderGraph {
   const size = options.hexSize ?? DEFAULT_HEX_SIZE;
   const top = Hex.orientationTop(model.grid.orientation);
-  const ctx: GraphContext = { model, size, top };
+  const ctx: GraphContext = {
+    model,
+    size,
+    top,
+    roleOf: memoize((terrain) => hexTerrainRole(terrain, model)),
+  };
   const hexes = buildHexCells(ctx);
   return {
     hexSize: size,
@@ -478,5 +599,6 @@ export function buildRenderGraph(model: MapModel, options: RenderGraphOptions = 
     edgeChains: buildEdgeChains(ctx),
     hexPaths: buildHexPaths(ctx),
     points: buildPointFeatures(hexes, ctx),
+    mapLabels: buildMapLabels(hexes, ctx),
   };
 }
