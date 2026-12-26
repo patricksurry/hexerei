@@ -37,6 +37,31 @@ atom acts as the "Type Anchor" for the entire expression.
     cursor to that absolute position. All atoms MUST still resolve to the same
     geometry type (Hex, Edge, or Vertex).
 
+### Inline Atom Labels
+
+Any hex, edge or vertex atom MAY be followed immediately (no whitespace) by a
+bracketed label, `ATOM[Label]`, naming that one atom:
+
+```yaml
+features:
+  - at: "1804[Smolensk] 1907[Roslavl] 2109[Bryansk]"   # One label per city
+    terrain: city
+  - at: "1420 - 1820 - 1823 - 1423 fill 1621[Pripet Marshes]"
+    terrain: swamp                                      # Name pinned to 1621
+  - at: "2405/S[Oka]"                                   # Edges and vertices too
+    terrain: river
+```
+
+*   The label runs to the next `]` and is trimmed of surrounding whitespace. It
+    MAY contain spaces and punctuation, but not `[` or `]`.
+*   An empty label (`[]`), an unclosed `[`, a stray `]`, or a label that does not
+    directly follow an atom (e.g. `0101 [A]`, `fill[A]`, `3n[A]`) is a parse error.
+*   Labels are metadata: they do not change the resolved collection. A label
+    given after `exclude`, or on an atom that is later excluded, is discarded. If
+    an atom is labeled more than once, the last label wins.
+*   A renderer SHOULD show an atom's label in place of the feature's `label` at
+    that atom, and MAY use a labeled hex to place the name of an area.
+
 ### Connectivity and Operators
 
 Connectors (`-` and `~`) are infix operators. Whitespace is allowed around connectors and is ignored in that context. Whitespace *between two atoms without a connector* acts as a separator (jump).

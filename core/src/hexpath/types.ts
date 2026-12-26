@@ -19,6 +19,8 @@ export interface HexPathResult {
   path?: string[]; // traversal order, preserving repeated visits (for line drawing)
   segments?: string[][]; // ordered segments, split at jumps/keywords/excludes
   segmentExits?: SegmentExits[]; // index-aligned with segments; omitted when no segment has an exit
+  /** Inline `ATOM[Label]` names, by canonical atom ID; omitted when no atom is labeled. */
+  atomLabels?: Record<string, string>;
 }
 
 /**

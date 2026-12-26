@@ -1084,4 +1084,183 @@ describe('HexPath RFC Compliance', () => {
       expect(() => hexPath.resolve('0101/BOGUS')).toThrow('Unrecognized direction');
     });
   });
+
+  describe('inline atom labels', () => {
+    /** Canonical ID of a single unlabeled atom. */
+    const id = (atom: string) => hexPath.resolve(atom).items[0];
+    /** The result without its labels, for comparison with the unlabeled path. */
+    const unlabeled = (path: string) => {
+      const { atomLabels: _labels, ...rest } = hexPath.resolve(path);
+      return rest;
+    };
+
+    it('labels a single hex atom', () => {
+      const result = hexPath.resolve('1804[Smolensk]');
+      expect(result.type).toBe('hex');
+      expect(result.items).toEqual([id('1804')]);
+      expect(result.atomLabels).toEqual({ [id('1804')]: 'Smolensk' });
+    });
+
+    it('labels several separate atoms', () => {
+      const result = hexPath.resolve('1804[Smolensk] 1907[Roslavl] 2109[Bryansk]');
+      expect(result.segments).toEqual([[id('1804')], [id('1907')], [id('2109')]]);
+      expect(result.atomLabels).toEqual({
+        [id('1804')]: 'Smolensk',
+        [id('1907')]: 'Roslavl',
+        [id('2109')]: 'Bryansk',
+      });
+    });
+
+    it('omits atomLabels when no atom is labeled', () => {
+      expect(hexPath.resolve('0101 - 0103')).not.toHaveProperty('atomLabels');
+      expect(hexPath.resolve('@all')).not.toHaveProperty('atomLabels');
+    });
+
+    it('keeps spaces and punctuation inside a label, trimmed at the ends', () => {
+      const result = hexPath.resolve('0101[  St. Mary-le-Bow, ~ (old) town ] 0303');
+      expect(result.atomLabels).toEqual({ [id('0101')]: 'St. Mary-le-Bow, ~ (old) town' });
+      expect(result.items).toEqual([id('0101'), id('0303')]);
+    });
+
+    it('labels atoms along a connected path without changing its geometry', () => {
+      const path = '1804[Smolensk] - 2203[Vyazma] - 2703[Moscow]';
+      const result = hexPath.resolve(path);
+      expect(unlabeled(path)).toEqual(hexPath.resolve('1804 - 2203 - 2703'));
+      expect(result.atomLabels).toEqual({
+        [id('1804')]: 'Smolensk',
+        [id('2203')]: 'Vyazma',
+        [id('2703')]: 'Moscow',
+      });
+    });
+
+    it('allows connectors written tight against a label', () => {
+      expect(hexPath.resolve('0101[A]-0103[B]~0303')).toEqual(
+        hexPath.resolve('0101[A] - 0103[B] ~ 0303')
+      );
+    });
+
+    it('allows a comma straight after a label', () => {
+      const result = hexPath.resolve('0101[A], 0303[B]');
+      expect(result.segments).toEqual([[id('0101')], [id('0303')]]);
+      expect(result.atomLabels).toEqual({ [id('0101')]: 'A', [id('0303')]: 'B' });
+    });
+
+    it('labels an interior hex named after fill', () => {
+      const path = '1420 - 1820 - 1823 - 1423 fill 1621[Pripet Marshes]';
+      const result = hexPath.resolve(path);
+      expect(new Set(result.items)).toEqual(
+        new Set(hexPath.resolve('1420 - 1820 - 1823 - 1423 fill').items)
+      );
+      expect(result.atomLabels).toEqual({ [id('1621')]: 'Pripet Marshes' });
+    });
+
+    it('labels edge atoms', () => {
+      const result = hexPath.resolve('2405/S[Oka] 2405/SE');
+      expect(result.type).toBe('edge');
+      expect(result.items).toEqual([id('2405/S'), id('2405/SE')]);
+      expect(result.atomLabels).toEqual({ [id('2405/S')]: 'Oka' });
+    });
+
+    it('labels vertex atoms', () => {
+      const result = hexPath.resolve('2405.NE[Bridge]');
+      expect(result.type).toBe('vertex');
+      expect(result.atomLabels).toEqual({ [id('2405.NE')]: 'Bridge' });
+    });
+
+    it('labels the terminal edges of an edge-terminated hex path', () => {
+      const result = hexPath.resolve('0101/NW[West Exit] - 0101 - 0103 - 0103/S[South Exit]');
+      expect(result.type).toBe('hex');
+      expect(result.atomLabels).toEqual({
+        [id('0101/NW')]: 'West Exit',
+        [id('0103/S')]: 'South Exit',
+      });
+    });
+
+    it('lets the last label of a repeated atom win', () => {
+      expect(hexPath.resolve('0101[A] 0101[B]').atomLabels).toEqual({ [id('0101')]: 'B' });
+    });
+
+    it('drops the label of an atom that is later excluded', () => {
+      const result = hexPath.resolve('0101[A] - 0105[E] exclude 0105');
+      expect(result.atomLabels).toEqual({ [id('0101')]: 'A' });
+    });
+
+    it('ignores labels given in exclude mode', () => {
+      expect(hexPath.resolve('0101 - 0103 exclude 0102[X]')).not.toHaveProperty('atomLabels');
+    });
+
+    describe('errors', () => {
+      it.each([
+        ['0101[]', /Empty atom label/],
+        ['0101[   ]', /Empty atom label/],
+        ['0101[Smolensk', /Unclosed '\['/],
+        ['0101[Smolensk 0202', /Unclosed '\['/],
+        ['0101[a[b]]', /Nested '\['/],
+        ['0101] 0202', /Unexpected '\]'/],
+        ['0101 [Smolensk]', /must immediately follow an atom/],
+        ['[Smolensk]', /must immediately follow an atom/],
+        ['0101 - 0303 fill[Area]', /must immediately follow an atom/],
+        ['0101 - 3n[Ridge]', /must immediately follow an atom/],
+        ['0101[A]0202', /must end its atom/],
+      ])('rejects %s', (path, message) => {
+        expect(() => hexPath.resolve(path)).toThrow(message);
+      });
+    });
+
+    describe('serialize', () => {
+      /** resolve() -> serialize() with everything resolve() returned. */
+      const reserialize = (path: string) => {
+        const { segments = [], type, segmentExits, atomLabels } = hexPath.resolve(path);
+        return hexPath.serialize(segments, type, segmentExits, { atomLabels });
+      };
+
+      it('writes each labeled atom as ATOM[Label]', () => {
+        expect(reserialize('1804[Smolensk] 1907[Roslavl] 2109')).toBe(
+          '1804[Smolensk], 1907[Roslavl], 2109'
+        );
+        expect(reserialize('0101[A] - 0103')).toBe('0101[A] - 0102 - 0103');
+        // Edges are written from their canonical side.
+        expect(reserialize('2405/S[Oka]')).toBe('2406/N[Oka]');
+        expect(reserialize('0101.0[Bridge]')).toBe('0101.0[Bridge]');
+      });
+
+      it('writes the label of a terminal edge', () => {
+        expect(reserialize('0101/NW[Exit] - 0101 - 0102')).toBe('0101/NW[Exit] - 0101 - 0102');
+      });
+
+      it('labels a repeated atom only where it first appears', () => {
+        const output = reserialize('0101[A] - 0102 - 0202 close');
+        expect(output.startsWith('0101[A] - ')).toBe(true);
+        expect(output.endsWith(' - 0101')).toBe(true);
+        expect(output.match(/\[A\]/g)).toHaveLength(1);
+      });
+
+      it('skips labels of atoms that are not in the segments', () => {
+        const atomLabels = { [id('0101')]: 'A', [id('0505')]: 'Gone' };
+        expect(hexPath.serialize([[id('0101')]], 'hex', undefined, { atomLabels })).toBe('0101[A]');
+      });
+
+      it('writes no labels without atomLabels', () => {
+        const { segments = [], type } = hexPath.resolve('0101[A] 0202[B]');
+        expect(hexPath.serialize(segments, type)).toBe('0101, 0202');
+      });
+
+      it.each([
+        '1804[Smolensk] 1907[Roslavl] 2109[Bryansk]',
+        '1804[Smolensk] - 2203[Vyazma] - 2703[Moscow]',
+        '1420 - 1820 - 1823 - 1423 fill 1621[Pripet Marshes]',
+        '0101[  St. Mary-le-Bow, ~ (old) town ] 0303',
+        '2405/S[Oka] 2405/SE[Ugra], 0101/N',
+        '0101.0[Bridge] 0201.3',
+        '0101/NW[West Exit] - 0101 - 0103 - 0103/S[South Exit]',
+      ])('round-trips %s losslessly', (path) => {
+        const first = hexPath.resolve(path);
+        const second = hexPath.resolve(reserialize(path));
+        expect(second.atomLabels).toEqual(first.atomLabels);
+        expect(second.segments).toEqual(first.segments);
+        expect(second.segmentExits).toEqual(first.segmentExits);
+        expect(reserialize(reserialize(path))).toBe(reserialize(path));
+      });
+    });
+  });
 });

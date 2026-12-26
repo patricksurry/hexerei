@@ -71,6 +71,46 @@ function isLayoutLike(value: unknown): value is LayoutWithCoordinates {
   return true;
 }
 
+/** Stands in for a lifted `[label]`, numbered, while a HexPath is split into tokens. */
+const LABEL_MARK = '';
+const MARKED_TOKEN = /^(.*?)(\d+)$/;
+const MARKS = /(\d+)/g;
+
+/** HexPath tokens, each with the inline label (`ATOM[Label]`) that followed it, if any. */
+interface Tokens {
+  tokens: string[];
+  labels: (string | undefined)[];
+}
+
+/**
+ * Lifts each `[label]` out of a HexPath, leaving a numbered mark in its place, so that labels
+ * may hold whitespace and connector characters.
+ */
+function liftLabels(path: string): { text: string; labels: string[] } {
+  const labels: string[] = [];
+  let text = '';
+  for (let i = 0; i < path.length; i++) {
+    if (path[i] === ']') throw new Error(`Unexpected ']' at position ${i}`);
+    if (path[i] !== '[') {
+      text += path[i];
+      continue;
+    }
+    const end = path.indexOf(']', i + 1);
+    if (end === -1) throw new Error(`Unclosed '[' in atom label at position ${i}`);
+    const raw = path.slice(i + 1, end);
+    if (raw.includes('[')) throw new Error(`Nested '[' in atom label '[${raw}]'`);
+    const label = raw.trim();
+    if (label === '') throw new Error(`Empty atom label '[${raw}]' at position ${i}`);
+    text += `${LABEL_MARK}${labels.length}${LABEL_MARK}`;
+    labels.push(label);
+    i = end;
+  }
+  return { text, labels };
+}
+
+/** Relative steps: 3n, 2ne, sw, 3*s, etc. */
+const STEP = /^(\d*)\*?(n|ne|se|s|sw|nw|e|w)$/i;
+
 /** Options passed to HexPath constructor — all fields optional (defaults applied). */
 export interface HexPathOptions {
   labelFormat?: string; // "CCRR", "RRCC", "Axx", etc.
@@ -145,7 +185,13 @@ export class HexPath {
       pendingConnector: 'none',
     };
 
-    const tokens = this.tokenize(path);
+    const { tokens, labels } = this.tokenize(path);
+    const atomLabels = new Map<string, string>();
+    /** Names the atom `id` after the token at `index`, when that token carries a label. */
+    const labelAtom = (id: string, index: number) => {
+      const label = labels[index];
+      if (label !== undefined && cursor.mode === ParseMode.ADD) atomLabels.set(id, label);
+    };
 
     /** Remove all occurrences of an id from pathOrder */
     const removeFromPathOrder = (id: string) => {
@@ -283,7 +329,7 @@ export class HexPath {
         continue;
       }
 
-      const stepMatch = token.match(/^(\d*)\*?(n|ne|se|s|sw|nw|e|w)$/i);
+      const stepMatch = token.match(STEP);
       if (stepMatch) {
         const count = parseInt(stepMatch[1] || '1', 10);
         const dir = this.parseDirection(stepMatch[2]);
@@ -311,6 +357,7 @@ export class HexPath {
       const resolved = this.resolveAtom(token);
       if (resolved) {
         const { id, type } = resolved;
+        labelAtom(id, tokenIndex);
 
         if (this.isTrailingExit(cursor, type)) {
           const { lastHex } = cursor;
@@ -391,15 +438,17 @@ export class HexPath {
     // Flush final segment
     flushSegment();
 
-    const hasExits = segments.some(
-      ({ exits }) => exits.startEdge !== undefined || exits.endEdge !== undefined
-    );
+    const exitIds = new Set(segments.flatMap(({ exits }) => [exits.startEdge, exits.endEdge]));
+    exitIds.delete(undefined);
+    // Atoms excluded after being labeled lose their labels.
+    const labeled = [...atomLabels].filter(([id]) => items.has(id) || exitIds.has(id));
     return {
       type: cursor.type || 'hex',
       items: Array.from(items),
       path: pathOrder,
       segments: segments.map(({ ids }) => ids),
-      ...(hasExits && { segmentExits: segments.map(({ exits }) => exits) }),
+      ...(exitIds.size > 0 && { segmentExits: segments.map(({ exits }) => exits) }),
+      ...(labeled.length > 0 && { atomLabels: Object.fromEntries(labeled) }),
     };
   }
 
@@ -531,24 +580,38 @@ export class HexPath {
    * exit that a mutation has invalidated — its edge no longer leads off the
    * segment's terminal hex — is dropped.
    *
+   * Pass the `atomLabels` from resolve() to keep inline labels: each labeled
+   * atom is written as `ATOM[Label]` where it first appears. Labels of atoms
+   * that are no longer in `segments` are left out.
+   *
    * Design pattern: all HexPath mutations MUST go through
    *   resolve(string) -> modify segments -> serialize(segments)
    * Never build HexPath strings via concatenation.
    */
-  serialize(segments: string[][], type: GeometryType, segmentExits?: SegmentExits[]): string {
+  serialize(
+    segments: string[][],
+    type: GeometryType,
+    segmentExits?: SegmentExits[],
+    { atomLabels = {} }: { atomLabels?: Readonly<Record<string, string>> } = {}
+  ): string {
+    const written = new Set<string>();
+    /** The atom text of `id` (none if null), with its label the first time it is written. */
+    const labeled = (id: string | undefined, atom: string | null): string[] => {
+      if (atom === null) return [];
+      if (id === undefined || written.has(id) || !Object.hasOwn(atomLabels, id)) return [atom];
+      written.add(id);
+      return [`${atom}[${atomLabels[id]}]`];
+    };
     return segments
       .map((segment, i) => {
         const { startEdge, endEdge } = segmentExits?.[i] ?? {};
-        const atoms = segment.map((id) => this.idToAtom(id, type));
         const start = this.exitAtom(startEdge, segment[0], segment[1]);
-        const end = this.exitAtom(
-          endEdge,
-          segment[segment.length - 1],
-          segment[segment.length - 2]
-        );
-        if (start) atoms.unshift(start);
-        if (end) atoms.push(end);
-        return atoms;
+        const end = this.exitAtom(endEdge, segment.at(-1), segment.at(-2));
+        return [
+          ...labeled(startEdge, start),
+          ...segment.flatMap((id) => labeled(id, this.idToAtom(id, type))),
+          ...labeled(endEdge, end),
+        ];
       })
       .filter((atoms) => atoms.length > 0)
       .map((atoms) => atoms.join(' - '))
@@ -577,8 +640,7 @@ export class HexPath {
 
   /** Purely syntactic check — does NOT call resolveAtom */
   private isAtomLike(token: string): boolean {
-    // Relative steps: 3n, 2ne, sw, 3*s, etc.
-    if (/^(\d*)\*?(n|ne|se|s|sw|nw|e|w)$/i.test(token)) return true;
+    if (STEP.test(token)) return true;
     // Cube coordinates: -1,2,-1
     if (/^-?\d+,-?\d+,-?\d+$/.test(token)) return true;
     // CCRR coordinates: 0101, 0101/N, 0101.N, 0101@2
@@ -590,7 +652,35 @@ export class HexPath {
     return false;
   }
 
-  private tokenize(path: string): string[] {
+  private tokenize(path: string): Tokens {
+    const lifted = liftLabels(path);
+    const result: Tokens = { tokens: [], labels: [] };
+    /** Records a token, detaching the label that ends it. */
+    const push = (token: string) => {
+      const marked = token.match(MARKED_TOKEN);
+      if (!marked) {
+        if (token.includes(LABEL_MARK)) {
+          const written = token.replace(MARKS, (_, n) => `[${lifted.labels[Number(n)]}]`);
+          throw new Error(`Atom label in '${written}' must end its atom`);
+        }
+        result.tokens.push(token);
+        result.labels.push(undefined);
+        return;
+      }
+      const [, atom, n] = marked;
+      const label = lifted.labels[Number(n)];
+      if (STEP.test(atom) || !this.isAtomLike(atom)) {
+        throw new Error(`Atom label '[${label}]' must immediately follow an atom`);
+      }
+      result.tokens.push(atom);
+      result.labels.push(label);
+    };
+
+    for (const token of this.splitTokens(lifted.text)) push(token);
+    return result;
+  }
+
+  private splitTokens(path: string): string[] {
     const rawTokens = path.split(/\s+/).filter((t) => t.length > 0);
     const tokens: string[] = [];
 
