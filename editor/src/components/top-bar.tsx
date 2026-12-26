@@ -41,6 +41,9 @@ export interface TopBarProps {
   onDetailChange: (detail: DetailLevel) => void;
   knobs: StyleKnobs;
   onKnobsChange: (knobs: StyleKnobs) => void;
+  /** Bold coordinate pills over the map while editing (never exported). */
+  loudLabels: boolean;
+  onLoudLabelsChange: (on: boolean) => void;
 
   hasUnderlay: boolean;
   calibrated: boolean;
@@ -317,6 +320,15 @@ export function TopBar(props: TopBarProps) {
           )}
         </Field>
         <KnobsPopover knobs={props.knobs} onKnobsChange={props.onKnobsChange} />
+        <button
+          type="button"
+          aria-pressed={props.loudLabels}
+          className={props.loudLabels ? 'is-active' : undefined}
+          title="Loud hex labels while editing (L)"
+          onClick={() => props.onLoudLabelsChange(!props.loudLabels)}
+        >
+          Labels+
+        </button>
       </fieldset>
       <fieldset className="group">
         <legend className="visually-hidden">Underlay</legend>

@@ -2,15 +2,18 @@ import { buildRenderGraph, type DetailLevel, renderSvg } from '@hexmap/renderer'
 import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { type CompareMode, MapStage } from './components/map-stage';
 import { PaneDivider } from './components/pane-divider';
+import { StagePills } from './components/stage-pills';
 import { TopBar } from './components/top-bar';
 import { YamlEditor } from './components/yaml-editor';
 import { useDebouncedValue } from './hooks/use-debounced-value';
 import { useHexmapDocument } from './hooks/use-hexmap-document';
+import { useMapEditing } from './hooks/use-map-editing';
 import { useUnderlay } from './hooks/use-underlay';
 import type { CalibrationFlow } from './lib/calibration-flow';
-import { atLineOfFeature, featureAtLine, type HexmapDiagnostic } from './lib/diagnostics';
+import type { HexmapDiagnostic } from './lib/diagnostics';
 import { svgToPng } from './lib/export-image';
-import { featureAtHex, featureHighlight, parseViewBox } from './lib/map-geometry';
+import { isTypingTarget } from './lib/keys';
+import { featureHighlight, parseViewBox } from './lib/map-geometry';
 import { SAMPLE_MAPS } from './lib/sample-maps';
 import { defaultKnobs, type EditorStyleId, styleFor, XRAY_STYLE_ID } from './lib/styles';
 import { downloadFile } from './utils/download';
@@ -33,8 +36,10 @@ function diagnosticSummary(diagnostics: readonly HexmapDiagnostic[]): string {
 
 function calibrationHint(flow: CalibrationFlow): string | undefined {
   if (flow.step !== 'click') return undefined;
-  const hex = flow.first ? 'Hex B, far from Hex A,' : 'Hex A';
-  return `${flow.error ? `${flow.error}. ` : ''}Click the center of ${hex} on the scan`;
+  const step = flow.first
+    ? 'Step 2/2: Click a second labeled hex near the opposite corner'
+    : 'Step 1/2: Click any clearly labeled hex near one corner of the scan';
+  return `${flow.error ? `${flow.error}. ` : ''}${step}`;
 }
 
 function statusItems(parts: {
@@ -46,7 +51,7 @@ function statusItems(parts: {
   message?: string;
 }): string[] {
   return [
-    parts.hover && `Hex ${parts.hover}`,
+    parts.hover,
     parts.selected !== undefined && `Feature ${parts.selected}`,
     `${parts.ms} ms`,
     diagnosticSummary(parts.diagnostics),
@@ -67,7 +72,7 @@ function LabelPrompt(props: {
   return (
     <form className="label-prompt" aria-label="Hex label" onSubmit={onSubmit}>
       <label>
-        {flow.first ? 'Hex B is' : 'Hex A is'}
+        {flow.first ? 'Step 2/2 · its label' : 'Step 1/2 · its label'}
         <input
           key={`${flow.image.x},${flow.image.y}`}
           name="label"
@@ -107,6 +112,25 @@ function useFileDrop(onImage: (file: File) => void, onText: (file: File) => void
   }, []);
 }
 
+/** Escape ends the selection; L, outside text fields, toggles the loud labels. */
+function useStageKeys(onEscape: () => void, onToggleLabels: () => void) {
+  const handlers = useRef({ onEscape, onToggleLabels });
+  handlers.current = { onEscape, onToggleLabels };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Editors and menus use Escape themselves, and say so.
+      if (event.defaultPrevented) return;
+      if (event.key === 'Escape') handlers.current.onEscape();
+      const plain = !(event.metaKey || event.ctrlKey || event.altKey);
+      if (event.key.toLowerCase() === 'l' && plain && !isTypingTarget(event.target)) {
+        handlers.current.onToggleLabels();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+}
+
 /** Editor v2: the HexMap YAML beside its live rendering, with an optional reference scan. */
 export function App() {
   const doc = useHexmapDocument();
@@ -117,9 +141,7 @@ export function App() {
   const [compare, setCompare] = useState<CompareMode>('opacity');
   const [opacity, setOpacity] = useState(0.6);
   const [stageScale, setStageScale] = useState(1);
-  const [cursorLine, setCursorLine] = useState(1);
-  const [jumpTo, setJumpTo] = useState<{ line: number }>();
-  const [hover, setHover] = useState<string>();
+  const [loudLabels, setLoudLabels] = useState(false);
   const [message, setMessage] = useState<string>();
   const [yamlHidden, setYamlHidden] = useState(false);
   const [paneWidth, setPaneWidth] = useState(40);
@@ -144,7 +166,16 @@ export function App() {
     return { svg: markup, ms: Math.round(performance.now() - start) };
   }, [graph, style, detail, renderScale]);
 
-  const selected = featureAtLine(analysis.featureLineRanges, cursorLine);
+  const editing = useMapEditing({
+    yaml: doc.yaml,
+    setYaml: doc.setYaml,
+    model,
+    graph,
+    featureLineRanges: analysis.featureLineRanges,
+    setMessage,
+  });
+  const { selected } = editing;
+  useStageKeys(editing.clearSelection, () => setLoudLabels((on) => !on));
   const highlight = useMemo(
     () => graph && model && featureHighlight(graph, model.features[selected ?? -1]),
     [graph, model, selected]
@@ -153,13 +184,6 @@ export function App() {
   const onStyleChange = (id: EditorStyleId) => {
     setStyleId(id);
     setKnobs(defaultKnobs(id));
-  };
-
-  const onHexClick = (hexId: string) => {
-    const index = model ? featureAtHex(model, hexId) : undefined;
-    const line =
-      index === undefined ? undefined : atLineOfFeature(analysis.featureLineRanges, index);
-    if (line !== undefined) setJumpTo({ line });
   };
 
   const exportName = `${doc.open.name}-${renderStyleId}`;
@@ -173,7 +197,7 @@ export function App() {
 
   const { flow } = underlay;
   const status = statusItems({
-    hover,
+    hover: editing.hover,
     selected,
     ms,
     diagnostics: analysis.diagnostics,
@@ -198,6 +222,8 @@ export function App() {
         onDetailChange={setDetail}
         knobs={renderKnobs}
         onKnobsChange={setKnobs}
+        loudLabels={loudLabels}
+        onLoudLabelsChange={setLoudLabels}
         hasUnderlay={underlay.underlay !== undefined}
         calibrated={underlay.underlay?.calibrated ?? false}
         calibrating={flow.step !== 'off'}
@@ -222,8 +248,9 @@ export function App() {
             value={doc.yaml}
             onChange={doc.setYaml}
             diagnostics={analysis.diagnostics}
-            onCursorLine={setCursorLine}
-            jumpTo={jumpTo}
+            onCursorLine={editing.onCursorLine}
+            jumpTo={editing.jumpTo}
+            geometryOf={editing.geometryOf}
           />
         </section>
         <PaneDivider
@@ -238,19 +265,29 @@ export function App() {
               svg={svg}
               graph={graph}
               highlight={highlight}
+              loudLabels={loudLabels}
               underlay={underlay.underlay}
               compare={compare}
               opacity={opacity}
               calibrating={flow.step !== 'off'}
               calibrationMarks={underlay.marks}
-              onHover={setHover}
-              onHexClick={onHexClick}
+              onHover={editing.setHoverPoint}
+              onMapClick={editing.onMapClick}
               onScanClick={underlay.scanClick}
               onScaleChange={setStageScale}
               onUnderlayLoad={underlay.onImageLoad}
             />
           ) : (
             <p className="empty-stage">Fix the errors in the YAML to see the map.</p>
+          )}
+          {graph && flow.step === 'off' && (
+            <StagePills
+              selected={selected}
+              pick={editing.pick}
+              nameOf={editing.nameOf}
+              onChoose={editing.choose}
+              onNewFeature={() => editing.startFeature('')}
+            />
           )}
           {flow.step === 'label' && (
             <LabelPrompt flow={flow} onConfirm={underlay.confirm} onCancel={underlay.cancel} />

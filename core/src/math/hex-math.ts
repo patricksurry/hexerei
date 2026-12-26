@@ -106,7 +106,8 @@ export function getCanonicalVertexId(
  * "Odd-Q" = Odd columns shoved down. (Stagger Low?)
  * "Even-Q" = Even columns shoved down. (Stagger High? if Odd are up)
  */
-export type Orientation = 'flat-down' | 'flat-up' | 'pointy-right' | 'pointy-left';
+export const ORIENTATIONS = ['flat-down', 'flat-up', 'pointy-right', 'pointy-left'] as const;
+export type Orientation = (typeof ORIENTATIONS)[number];
 
 export function orientationTop(o: Orientation): HexOrientation {
   return o.startsWith('flat') ? 'flat' : 'pointy';

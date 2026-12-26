@@ -160,8 +160,20 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
 - Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
 - Open: IndexedDB persistence of the scan, and flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
 
-### Phase 3.3: Direct-Manipulation Tools (Map → YAML AST)
+### Phase 3.3: Direct-Manipulation Tools (Map → YAML AST) ✅
 - Implement Select, Paint Hexes, Trace Hex Path, Trace Edge Path, and Place Point tools that mutate `HexMapDocument` cleanly via `HexPath.resolve() -> modify -> serialize()`.
+- **As built:** modifier clicks rather than a tool palette; any geometry (hex, hexside, vertex) works with every gesture.
+  - **Edits** (`src/lib/yaml-mutations.ts`, pure): with a feature selected, `Cmd/Ctrl`-click toggles the clicked atom in its `at:`, `Shift`-click extends the last segment to it (`A - B`), `Alt`-click removes it (splitting a path; outer `startEdge`/`endEdge` exits are kept). With nothing selected, `Cmd/Ctrl`-click — or the **+ New Feature** button, with an empty `at:` — appends `- at: "…"` with a blank `terrain:` to `features:` (creating the list if need be), puts the cursor at the end of `terrain:` and opens completion. The YAML AST locates the `at:` scalar and HexPath builds its new value, but the edit is applied as the **smallest text replacement** (just that scalar, written double-quoted), because a full `Document.toString()` does not round-trip our maps byte for byte. Comments and layout elsewhere are untouched and CodeMirror's undo sees one small change; the editor also applies external updates as a minimal diff so the cursor stays put.
+  - Re-serializing an `at:` canonicalizes it: space-separated atoms become `, `-separated, shortest-path runs (`A - D`) are written out hex by hex, and `fill` regions expand to their hexes. The `@all` base is never edited.
+  - Clicks snap to the selected feature's own geometry once it has atoms (nearest hexside or vertex, wherever in the hex the click lands); otherwise canvas `hitTest` decides (vertex within 0.25, hexside within 0.3 hex radii, else hex).
+  - **Selection** (`src/lib/map-geometry.ts`, `src/hooks/use-map-editing.ts`): plain clicks ignore `@all`, pick hexside/vertex features near an edge or corner (falling back to the hex when none is there), and cycle through all features at the same atom, topmost first, with a `1/9: railroad · … · major_city` pill whose names jump to each. A click on a bare hex or beside the map, or `Escape`, clears the selection; moving the YAML cursor selects again. The status bar names the atom under the pointer (`Hex 2703`, `Hexside 2109/N`, `Vertex 0303.2`).
+  - Hexsides on the map border come back from canvas `hitTest` as `…|VOID|dir` IDs, while HexPath (and so `MapModel`'s feature index) names them by both cubes; the editor normalizes hit hexsides through `idToAtom → resolve`.
+  - **Selection contrast:** a double halo (near-black casing under a rose `#e11d48` core) replaces the yellow highlight; vertices get ringed dots.
+  - **Labels+ (`L`):** bold coordinate pills drawn in the stage overlay, never in the rendered or exported SVG.
+  - **Completion** (`src/lib/yaml-completion.ts`): feature `terrain:` → the document's terrain keys for the geometry the feature's `at:` resolves to (all geometries while it does not), with `name · kind` details; `kind:` under `terrain:` → `TERRAIN_KINDS`; `orientation:` under `layout:` → `Hex.ORIENTATIONS` (both new const tuples in `@hexmap/core`); a `- at: "" / terrain:` snippet on a list item in `features:`.
+  - **Calibration wording:** "Step 1/2: Click any clearly labeled hex near one corner of the scan" → "Step 2/2: Click a second labeled hex near the opposite corner".
+  - **Renderer:** per-layer `StylePack.minHexPx` breakpoints for `detail: 'auto'` (see [renderer design](../../renderer/docs/design.md)).
+  - Open: drag-painting, a live ghost preview while tracing, and point/label placement with a label prompt.
 
 ### Phase 3.4: Reference Image Underlay & Audit Mode
 - Drag-and-drop scan loader + IndexedDB persistence.

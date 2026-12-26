@@ -24,16 +24,48 @@ const select = (name: string) => screen.getByRole('combobox', { name }) as HTMLS
 
 const bfmGraph = buildRenderGraph(MapModel.load(SAMPLE_MAPS[0].yaml));
 
-/** Where the center of a Battle for Moscow hex appears on the freshly fitted stage. */
-function hexOnStage(label: string) {
-  const sheet = parseViewBox(stage().querySelector('.map-svg')?.innerHTML ?? '');
+function centerOf(label: string) {
   const hex = bfmGraph.hexes.find((h) => h.label === label);
-  if (!(sheet && hex)) throw new Error(`no hex ${label}`);
+  if (!hex) throw new Error(`no hex ${label}`);
+  return hex.center;
+}
+
+/** Where a world point appears on the freshly fitted stage. */
+function worldOnStage(p: { x: number; y: number }) {
+  const sheet = parseViewBox(stage().querySelector('.map-svg')?.innerHTML ?? '');
+  if (!sheet) throw new Error('no map');
   const view = fitView(sheet, STAGE);
   return {
-    clientX: (hex.center.x - sheet.minX) * view.scale + view.x,
-    clientY: (hex.center.y - sheet.minY) * view.scale + view.y,
+    clientX: (p.x - sheet.minX) * view.scale + view.x,
+    clientY: (p.y - sheet.minY) * view.scale + view.y,
   };
+}
+
+/** Where the center of a Battle for Moscow hex appears on the freshly fitted stage. */
+function hexOnStage(label: string) {
+  return worldOnStage(centerOf(label));
+}
+
+type Keys = { metaKey?: boolean; shiftKey?: boolean; altKey?: boolean };
+
+function clickHex(label: string, keys: Keys = {}) {
+  const at = hexOnStage(label);
+  fireEvent.pointerDown(stage(), { ...at, button: 0 });
+  fireEvent.pointerUp(stage(), { ...at, ...keys });
+}
+
+/** The YAML line the cursor is on. */
+function cursorLineText(): string {
+  const view = editorView();
+  return view.state.doc.lineAt(view.state.selection.main.head).text;
+}
+
+const yamlText = () => editorView().state.doc.toString();
+const modePill = () => screen.getByRole('group', { name: 'Editing' });
+const featuresPill = () => screen.queryByRole('group', { name: 'Features here' });
+
+function midpointOf(a: { x: number; y: number }, b: { x: number; y: number }) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
 function type(text: string) {
@@ -117,12 +149,8 @@ describe('App', () => {
 
   it('jumps the YAML cursor to the feature of a clicked hex', () => {
     render(<App />);
-    const at = hexOnStage('2909');
-    fireEvent.pointerDown(stage(), { ...at, button: 0 });
-    fireEvent.pointerUp(stage(), at);
-    const view = editorView();
-    const line = view.state.doc.lineAt(view.state.selection.main.head);
-    expect(line.text).toMatch(/^\s*- at: /);
+    clickHex('2703');
+    expect(cursorLineText()).toMatch(/^\s*- at: /);
     expect(statusBar()).toHaveTextContent(/Feature \d+/);
   });
 
@@ -130,6 +158,111 @@ describe('App', () => {
     render(<App />);
     fireEvent.pointerMove(stage(), hexOnStage('2909'));
     expect(statusBar()).toHaveTextContent('2909');
+  });
+
+  describe('selection', () => {
+    it('cycles through the features of a hex, and jumps to one chosen from the pill', () => {
+      render(<App />);
+      clickHex('2703');
+      // Moscow is a rail hub: eight railroads run into the major city.
+      expect(featuresPill()).toHaveTextContent(/^1\/9:(railroad){8}major_city$/);
+      expect(cursorLineText()).toContain('2703');
+      clickHex('2703');
+      expect(featuresPill()).toHaveTextContent(/^2\/9:/);
+      const pill = featuresPill() as HTMLElement;
+      fireEvent.click(within(pill).getByRole('button', { name: 'major_city' }));
+      expect(cursorLineText()).toBe('  - at: "2703"');
+      expect(featuresPill()).toHaveTextContent(/^9\/9:/);
+      expect(modePill()).toHaveTextContent(/Editing #\d+ \(major_city\)/);
+    });
+
+    it('ignores the @all base: a click on a bare hex clears the selection', () => {
+      render(<App />);
+      clickHex('2703');
+      expect(statusBar()).toHaveTextContent(/Feature \d+/);
+      clickHex('2909');
+      expect(statusBar()).not.toHaveTextContent(/Feature \d+/);
+      expect(featuresPill()).toBeNull();
+      expect(modePill()).toHaveTextContent(/(Cmd|Ctrl)\+click any hex to start a new feature/);
+    });
+
+    it('clears the selection with Escape, or a click beside the map', () => {
+      render(<App />);
+      clickHex('2703');
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(statusBar()).not.toHaveTextContent(/Feature \d+/);
+      clickHex('2703');
+      fireEvent.pointerDown(stage(), { clientX: 2, clientY: 2, button: 0 });
+      fireEvent.pointerUp(stage(), { clientX: 2, clientY: 2 });
+      expect(statusBar()).not.toHaveTextContent(/Feature \d+/);
+    });
+
+    it('names the hexside under the pointer', () => {
+      render(<App />);
+      const side = midpointOf(centerOf('2108'), centerOf('2109'));
+      fireEvent.pointerMove(stage(), worldOnStage(side));
+      expect(statusBar()).toHaveTextContent('Hexside 2109/N');
+    });
+
+    it('selects a river from a click on its hexside', () => {
+      render(<App />);
+      const side = midpointOf(centerOf('1805'), centerOf('1804'));
+      const at = worldOnStage(side);
+      fireEvent.pointerDown(stage(), { ...at, button: 0 });
+      fireEvent.pointerUp(stage(), at);
+      expect(cursorLineText()).toContain('1705/S 1805/NW 1805/N');
+    });
+  });
+
+  describe('direct manipulation', () => {
+    const editedAt = () => /\n {2}- at: "([^"]*)"\n {4}terrain: \n$/.exec(yamlText())?.[1];
+
+    it('starts a feature with Cmd+click, then adds, extends and removes atoms', async () => {
+      render(<App />);
+      clickHex('2909', { metaKey: true });
+      expect(editedAt()).toBe('2909');
+      expect(cursorLineText()).toBe('    terrain: ');
+      await waitFor(() => expect(modePill()).toHaveTextContent(/Editing #\d+/));
+      clickHex('3010', { metaKey: true });
+      expect(editedAt()).toBe('2909, 3010');
+      clickHex('3009', { shiftKey: true });
+      expect(editedAt()).toBe('2909, 3010 - 3009');
+      clickHex('2909', { altKey: true });
+      expect(editedAt()).toBe('3010 - 3009');
+      clickHex('2909', { altKey: true });
+      expect(statusBar()).toHaveTextContent('not part of this feature');
+    });
+
+    it('starts an empty feature from the button', () => {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '+ New Feature' }));
+      expect(editedAt()).toBe('');
+    });
+
+    it('asks for a feature before extending or removing', () => {
+      render(<App />);
+      const before = yamlText();
+      clickHex('2909', { shiftKey: true });
+      expect(yamlText()).toBe(before);
+      expect(statusBar()).toHaveTextContent('Select a feature first');
+    });
+  });
+
+  it('toggles loud labels with L or the toolbar, and leaves them out of the export', () => {
+    const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
+    render(<App />);
+    const toggle = screen.getByRole('button', { name: 'Labels+' });
+    expect(stage().querySelector('.loud-labels')).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'l' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(stage().querySelector('.loud-labels')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Export SVG' }));
+    expect(String(saved.mock.calls[0][0])).not.toContain('loud-labels');
+    fireEvent.click(toggle);
+    expect(stage().querySelector('.loud-labels')).toBeNull();
+    // Typing an L in the YAML is just typing.
+    fireEvent.keyDown(document.querySelector('.cm-content') as HTMLElement, { key: 'l' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('saves the YAML and exports the SVG', () => {
@@ -227,7 +360,9 @@ describe('App', () => {
       render(<App />);
       loadScan();
       fireEvent.click(screen.getByRole('button', { name: 'Calibrate (2-point)' }));
-      expect(statusBar()).toHaveTextContent(/Click the center of Hex A/);
+      expect(statusBar()).toHaveTextContent(
+        'Step 1/2: Click any clearly labeled hex near one corner of the scan'
+      );
 
       for (const label of ['1701', '3010']) {
         const at = hexOnStage(label);

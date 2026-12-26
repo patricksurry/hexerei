@@ -14,7 +14,8 @@ import {
   isValidTerrainKey,
   type TerrainVocabulary,
 } from '@hexmap/core';
-import { type Document, isMap, isScalar, isSeq, type Node, type Pair, type YAMLMap } from 'yaml';
+import { type Document, isMap, isSeq } from 'yaml';
+import { pairOf, type Range, rangeOf, stringValue } from './yaml-ast';
 
 type Severity = Diagnostic['severity'];
 
@@ -72,22 +73,6 @@ class LineIndex {
   column(offset: number): number {
     return offset - this.starts[this.line(offset) - 1] + 1;
   }
-}
-
-type Range = readonly [from: number, to: number];
-
-function rangeOf(node: unknown): Range {
-  const range = (node as Node | null)?.range;
-  return range ? [range[0], range[1]] : [0, 0];
-}
-
-function pairOf(map: unknown, key: string): Pair | undefined {
-  if (!isMap(map)) return undefined;
-  return (map as YAMLMap).items.find((pair) => isScalar(pair.key) && pair.key.value === key);
-}
-
-function stringValue(node: unknown): string | undefined {
-  return isScalar(node) && typeof node.value === 'string' ? node.value : undefined;
 }
 
 class Analyzer {

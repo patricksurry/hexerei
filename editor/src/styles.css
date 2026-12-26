@@ -1,5 +1,6 @@
 /* Editor v2: a quiet drafting table around the map, an ink pane for the YAML, and one bold
-   element — the highlighter-yellow selection that ties a YAML block to its hexes. */
+   element — the rose selection, cased in near-black, that ties a YAML block to its hexes and
+   stays legible over parchment, forest, water and scans alike. */
 :root {
   --table: #e4e7e1;
   --table-deep: #d3d8d1;
@@ -8,6 +9,8 @@
   --text-quiet: #55606a;
   --ink: #1c2a39;
   --highlighter: #f5c518;
+  --selection: #e11d48;
+  --selection-casing: #1a0510;
   --focus: #2f6fb0;
   --font-ui: "Avenir Next Condensed", "Avenir Next", "Arial Narrow", "Helvetica Neue", sans-serif;
   --font-code: "JetBrains Mono", ui-monospace, Menlo, monospace;
@@ -331,13 +334,36 @@ button.is-active {
   pointer-events: none;
 }
 
-.feature-highlight path {
-  fill: rgb(245 197 24 / 32%);
-  stroke: var(--highlighter);
+/* A double halo: a dark casing beneath a bright core. */
+.feature-highlight .halo-casing {
+  fill: none;
+  stroke: var(--selection-casing);
+  stroke-opacity: 0.85;
+  stroke-width: 7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.feature-highlight .halo-core {
+  fill: rgb(225 29 72 / 16%);
+  stroke: var(--selection);
   stroke-width: 3;
   stroke-linejoin: round;
-  paint-order: stroke;
-  filter: drop-shadow(0 0 1.5px rgb(24 32 42 / 85%));
+  stroke-linecap: round;
+}
+
+/* Loud labels: coordinates on dark pills, above everything else on the map. */
+.loud-labels rect {
+  fill: var(--ink);
+  fill-opacity: 0.9;
+  stroke: #ffffff;
+  stroke-width: 0.6;
+}
+
+.loud-labels text {
+  fill: #ffffff;
+  font-family: var(--font-code);
+  font-weight: 700;
 }
 
 .calibration-marks circle {
@@ -378,6 +404,50 @@ button.is-active {
 
 .stage-controls button {
   min-width: 2rem;
+}
+
+/* --- Editing and selection pills ------------------------------------------ */
+
+.stage-pills {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+.stage-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.25rem 0.35rem 0.25rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #f4f6f2;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.stage-pill button {
+  padding: 0.05rem 0.6rem;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.selection-pill button[aria-pressed="true"] {
+  background: var(--selection);
+  border-color: var(--selection-casing);
+  color: #ffffff;
 }
 
 /* --- Calibration prompt and status --------------------------------------- */

@@ -186,6 +186,17 @@ Large maps (e.g., *The Russian Campaign* at 43×32 hexes, or small-screen/intera
 | Map labels (label-only features) | ✓ (enlarged) | ✓ | ✓ |
 | Landmarks (e.g. oil derricks) | ✓ (named only if `victory`/`objective`) | ✓ | ✓ |
 
+- **Per-layer breakpoints (Phase 3.3):** with `detail: 'auto'`, `StylePack.minHexPx` (`LayerBreakpoints`) lets a pack switch individual layers on from their own on-screen hex radius, like CSS breakpoints, instead of only at the three preset boundaries. Each field defaults to where its preset level begins, so packs without it render exactly as in the table:
+
+  | Field | Default | Layers |
+  |---|---|---|
+  | `coords` | 16 | Hex coordinates |
+  | `scatter` | 16 | Scatter (60% below 38 px, full from 38 px) |
+  | `minorLabels` | 16 | Every settlement name and symbol in full, river names |
+  | `sleepers` | 38 | Sleepers, bank ripples, scalloped woodlines (`fine`) |
+  | `badges` | 38 | Setup badges, names of defense lines and other overlays |
+
+  Label scale and the minimum size of named landscapes still follow the preset. An explicit `'overview' | 'operational' | 'tactical'` ignores `minHexPx` and forces that preset.
 - Maps do not say which rivers and railroads are major, so the overview keeps all of them.
 - Seas and lakes (terrain bound to the pack's `water` recipe) are named in italic `waterLabelColor` with wide tracking; other landscapes in muted italic. Map labels follow a smoothed `<textPath>` through their line of hexes, always lettered left to right.
 - A recipe's `connectsTo` (e.g. `river: { connectsTo: ['water'] }` in the built-in packs) runs a line traced hex by hex on to the shore of an adjacent area of those recipes when the line ends beside one without an explicit `startEdge`/`endEdge`. With several such neighbors, it takes the one most nearly straight ahead.

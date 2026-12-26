@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { type SimilarityTransform, toCssMatrix } from '../lib/calibration';
-import { horizontalStep } from '../lib/keys';
+import { editModeOf, horizontalStep } from '../lib/keys';
 import {
   type FeatureHighlight,
   fitView,
@@ -21,6 +21,7 @@ import {
   stageToWorld,
   zoomView,
 } from '../lib/map-geometry';
+import type { AtomEditMode } from '../lib/yaml-mutations';
 
 /** How the rendered map is compared with a reference scan beneath it. */
 export type CompareMode = 'opacity' | 'swipe' | 'xray';
@@ -36,6 +37,8 @@ export interface MapStageProps {
   svg: string;
   graph: RenderGraph;
   highlight: FeatureHighlight;
+  /** Draws every hex's coordinates in bold pills over the map, for editing only. */
+  loudLabels: boolean;
   underlay?: Underlay;
   compare: CompareMode;
   /** Opacity of the map over the scan in 'opacity' mode, 0..1. */
@@ -44,8 +47,10 @@ export interface MapStageProps {
   calibrating: boolean;
   /** World positions of the calibration anchors chosen so far. */
   calibrationMarks: Point[];
-  onHover: (label: string | undefined) => void;
-  onHexClick: (hexId: string) => void;
+  /** The world point under the pointer, or undefined when it leaves the stage. */
+  onHover: (world: Point | undefined) => void;
+  /** A click on the map, with the edit its modifier keys ask for, if any. */
+  onMapClick: (world: Point, mode: AtomEditMode | undefined) => void;
   onScanClick: (world: Point, hexLabel: string | undefined) => void;
   onScaleChange: (scale: number) => void;
   /** The natural size of the scan, once it has loaded. */
@@ -61,9 +66,64 @@ function ringPath(ring: Point[]): string {
   return `M${ring.map(({ x, y }) => `${x} ${y}`).join('L')}Z`;
 }
 
+/** Loud label pills, as fractions of hexSize: text size and how far above the center. */
+const LOUD_FONT = 0.3;
+const LOUD_RISE = 0.5;
+/** Average advance of a digit, in ems, of the bold monospace labels. */
+const LOUD_ADVANCE = 0.62;
+
 function highlightPath({ hexes, edges }: FeatureHighlight): string {
   return [...hexes.map(ringPath), ...edges.map(([a, b]) => `M${a.x} ${a.y}L${b.x} ${b.y}`)].join(
     ''
+  );
+}
+
+/** The selection, drawn twice: a dark casing beneath a bright core, to stand out on any map. */
+function SelectionHalo({ highlight, radius }: { highlight: FeatureHighlight; radius: number }) {
+  const d = highlightPath(highlight);
+  return (
+    <g className="feature-highlight">
+      {d && (
+        <>
+          <path className="halo-casing" d={d} />
+          <path className="halo-core" d={d} />
+        </>
+      )}
+      {highlight.vertices.map(({ x, y }) => (
+        <g key={`${x},${y}`}>
+          <circle className="halo-casing" cx={x} cy={y} r={radius} />
+          <circle className="halo-core" cx={x} cy={y} r={radius} />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+/** Every hex's coordinates on a high-contrast pill, drawn above the map while editing. */
+function LoudLabels({ graph }: { graph: RenderGraph }) {
+  const fontSize = graph.hexSize * LOUD_FONT;
+  const height = fontSize * 1.3;
+  return (
+    <g className="loud-labels" fontSize={fontSize}>
+      {graph.hexes.map(({ id, label, center }) => {
+        const width = fontSize * (LOUD_ADVANCE * label.length + 0.6);
+        const y = center.y - graph.hexSize * LOUD_RISE;
+        return (
+          <g key={id}>
+            <rect
+              x={center.x - width / 2}
+              y={y - height / 2}
+              width={width}
+              height={height}
+              rx={height / 2}
+            />
+            <text x={center.x} y={y} dominantBaseline="central" textAnchor="middle">
+              {label}
+            </text>
+          </g>
+        );
+      })}
+    </g>
   );
 }
 
@@ -142,7 +202,7 @@ export function MapStage(props: MapStageProps) {
       }
       return;
     }
-    props.onHover(hexAtPoint(graph, worldAt(event))?.label);
+    props.onHover(worldAt(event));
   };
 
   const onPointerUp = (event: PointerEvent) => {
@@ -150,9 +210,8 @@ export function MapStage(props: MapStageProps) {
     press.current = null;
     if (!pressed || pressed.moved) return;
     const world = worldAt(event);
-    const hex = hexAtPoint(graph, world);
-    if (calibrating) props.onScanClick(world, hex?.label);
-    else if (hex) props.onHexClick(hex.id);
+    if (calibrating) props.onScanClick(world, hexAtPoint(graph, world)?.label);
+    else props.onMapClick(world, editModeOf(event));
   };
 
   const onSwipeKey = (event: KeyboardEvent) => {
@@ -223,11 +282,8 @@ export function MapStage(props: MapStageProps) {
             height={height}
             aria-hidden="true"
           >
-            <g className="feature-highlight">
-              {(highlight.hexes.length > 0 || highlight.edges.length > 0) && (
-                <path d={highlightPath(highlight)} />
-              )}
-            </g>
+            {props.loudLabels && <LoudLabels graph={graph} />}
+            <SelectionHalo highlight={highlight} radius={graph.hexSize * 0.16} />
             <g className="calibration-marks">
               {props.calibrationMarks.map(({ x, y }) => (
                 <circle key={`${x},${y}`} cx={x} cy={y} r={markRadius} />

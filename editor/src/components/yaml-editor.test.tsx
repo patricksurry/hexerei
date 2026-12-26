@@ -1,3 +1,8 @@
+import {
+  CompletionContext,
+  type CompletionSource,
+  completionStatus,
+} from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -72,5 +77,31 @@ describe('YamlEditor', () => {
     rerender(<YamlEditor {...props} jumpTo={{ line: 5 }} />);
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(5);
     expect(onCursorLine).toHaveBeenLastCalledWith(5);
+  });
+
+  it('changes only what differs when the text is edited from outside', () => {
+    const { view, rerender, props } = setup();
+    view.dispatch({ selection: { anchor: 3 } });
+    const value = SOURCE.replace('"0101"', '"0101, 0202"');
+    rerender(<YamlEditor {...props} value={value} />);
+    expect(view.state.doc.toString()).toBe(value);
+    expect(view.state.selection.main.head).toBe(3);
+  });
+
+  it('jumps to the end of a line and offers completions there', async () => {
+    const { view, rerender, props } = setup({ value: `${SOURCE}    terrain: \n` });
+    rerender(<YamlEditor {...props} jumpTo={{ line: 6, atEnd: true }} />);
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(6).to);
+    expect(view.hasFocus).toBe(true);
+    await waitFor(() => expect(completionStatus(view.state)).not.toBeNull());
+  });
+
+  it('completes from the map and its geometry', () => {
+    const geometryOf = vi.fn(() => 'hex' as const);
+    const { view } = setup({ value: `${SOURCE}    terrain: `, geometryOf });
+    const [source] = view.state.languageDataAt<CompletionSource>('autocomplete', 0);
+    const end = view.state.doc.length;
+    expect(source(new CompletionContext(view.state, end, true))).toMatchObject({ from: end });
+    expect(geometryOf).toHaveBeenCalledWith('0101');
   });
 });

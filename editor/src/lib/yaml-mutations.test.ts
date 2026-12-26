@@ -1,0 +1,194 @@
+import { MapModel } from '@hexmap/canvas';
+import { HexMapDocument } from '@hexmap/core';
+import { describe, expect, it } from 'vitest';
+import {
+  type AtomEditMode,
+  appendFeatureStub,
+  applyEdit,
+  atomText,
+  editFeatureAt,
+  geometryOfPath,
+  hexPathFor,
+  type MapAtom,
+} from './yaml-mutations';
+
+const HEADER = `hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 - 0501 - 0505 - 0105 fill"
+terrain:
+  hex:
+    clear: {}
+    forest: {}
+    road: { kind: path }
+  edge:
+    river: {}
+`;
+
+const MAP = `${HEADER}features:
+  - at: "@all"
+    terrain: clear
+  - at: "0202 0303" # woods
+    terrain: forest
+  - at: "0202 - 0203"
+    terrain: road
+  - at: "0303/N"
+    terrain: river
+  - at: ""
+    terrain: forest
+`;
+
+const model = MapModel.load(MAP);
+const hexPath = hexPathFor(model);
+const hex = (label: string): MapAtom => ({ id: hexPath.resolve(label).items[0], geometry: 'hex' });
+const edge = (atom: string): MapAtom => ({ id: hexPath.resolve(atom).items[0], geometry: 'edge' });
+
+/** The `at:` of a feature after an edit, and the whole YAML. */
+function edited(index: number, atom: MapAtom, mode: AtomEditMode, source = MAP) {
+  const result = editFeatureAt(source, hexPath, index, atom, mode);
+  if (!result.ok) throw new Error(result.reason);
+  const yaml = applyEdit(source, result.edit);
+  return { yaml, at: new HexMapDocument(yaml).getFeatures()[index].at };
+}
+
+function refusal(index: number, atom: MapAtom, mode: AtomEditMode, source = MAP): string {
+  const result = editFeatureAt(source, hexPath, index, atom, mode);
+  return result.ok ? '' : result.reason;
+}
+
+describe('editFeatureAt', () => {
+  describe('toggle', () => {
+    it('adds a hex the feature lacks as a separate atom', () => {
+      expect(edited(1, hex('0404'), 'toggle').at).toBe('0202, 0303, 0404');
+    });
+
+    it('removes a hex the feature already has', () => {
+      expect(edited(1, hex('0303'), 'toggle').at).toBe('0202');
+    });
+
+    it('starts an empty feature with the atom', () => {
+      expect(edited(4, hex('0404'), 'toggle').at).toBe('0404');
+    });
+
+    it('adds hexsides to an edge feature', () => {
+      // HexPath writes each hexside canonically: 0303/N is 0302/S.
+      expect(edited(3, edge('0303/S'), 'toggle').at).toBe('0302/S, 0303/S');
+    });
+  });
+
+  describe('extend', () => {
+    it('continues the last segment to the clicked atom', () => {
+      expect(edited(2, hex('0204'), 'extend').at).toBe('0202 - 0203 - 0204');
+    });
+
+    it('starts a path in an empty feature', () => {
+      expect(edited(4, hex('0404'), 'extend').at).toBe('0404');
+    });
+
+    it('keeps the hexside a path enters by', () => {
+      const source = MAP.replace('"0202 - 0203"', '"0202/N - 0202 - 0203"');
+      expect(edited(2, hex('0204'), 'extend', source).at).toBe('0202/N - 0202 - 0203 - 0204');
+    });
+
+    it('refuses to extend a path to the atom it already ends at', () => {
+      expect(refusal(2, hex('0203'), 'extend')).toMatch(/already/);
+    });
+  });
+
+  describe('remove', () => {
+    it('splits a path around a removed hex', () => {
+      const source = MAP.replace('"0202 - 0203"', '"0202 - 0203 - 0204"');
+      expect(edited(2, hex('0203'), 'remove', source).at).toBe('0202, 0204');
+    });
+
+    it('keeps the exits at the far ends of a split path', () => {
+      const source = MAP.replace('"0202 - 0203"', '"0202/N - 0202 - 0203 - 0204 - 0204/S"');
+      expect(edited(2, hex('0203'), 'remove', source).at).toBe('0202/N - 0202, 0204 - 0204/S');
+    });
+
+    it('refuses to remove an atom the feature does not have', () => {
+      expect(refusal(1, hex('0404'), 'remove')).toMatch(/not part/);
+    });
+  });
+
+  it('changes only the at: value, keeping quotes, comments and the rest of the file', () => {
+    const { yaml } = edited(1, hex('0404'), 'toggle');
+    expect(yaml).toBe(MAP.replace('"0202 0303" # woods', '"0202, 0303, 0404" # woods'));
+  });
+
+  it('refuses the @all base, other geometries, broken paths and missing features', () => {
+    expect(refusal(0, hex('0404'), 'toggle')).toMatch(/@all/);
+    expect(refusal(1, edge('0303/S'), 'toggle')).toMatch(/hex feature/);
+    expect(refusal(9, hex('0404'), 'toggle')).toMatch(/No feature/);
+    const broken = MAP.replace('"0202 0303"', '"0202 ~~"');
+    expect(refusal(1, hex('0404'), 'toggle', broken)).toMatch(/Invalid HexPath/);
+    const noAt = MAP.replace('  - at: "0202 0303" # woods\n    terrain', '  - terrain');
+    expect(refusal(1, hex('0404'), 'toggle', noAt)).toMatch(/no at:/);
+  });
+});
+
+describe('atomText', () => {
+  it('writes hexes, hexsides and vertices as HexPath atoms that resolve back to them', () => {
+    expect(atomText(hexPath, hex('0404'))).toBe('0404');
+    expect(atomText(hexPath, edge('0303/S'))).toBe('0303/S');
+    const vertex: MapAtom = { id: hexPath.resolve('0303.2').items[0], geometry: 'vertex' };
+    expect(hexPath.resolve(atomText(hexPath, vertex)).items).toEqual([vertex.id]);
+  });
+});
+
+describe('geometryOfPath', () => {
+  it('is the geometry a HexPath resolves to, if it names anything', () => {
+    expect(geometryOfPath(hexPath, '0202 - 0203')).toBe('hex');
+    expect(geometryOfPath(hexPath, '0303/N')).toBe('edge');
+    expect(geometryOfPath(hexPath, '')).toBeUndefined();
+    expect(geometryOfPath(hexPath, '0202 ~~')).toBeUndefined();
+  });
+});
+
+describe('appendFeatureStub', () => {
+  const stubbed = (source: string, at = '0404') => {
+    const stub = appendFeatureStub(source, at);
+    const yaml = applyEdit(source, stub.edit);
+    const lines = yaml.split('\n');
+    return { ...stub, yaml, lines, features: new HexMapDocument(yaml).getFeatures() };
+  };
+
+  it('adds a feature with a blank terrain after the last one', () => {
+    const { yaml, index, features, lines, terrainLine } = stubbed(MAP);
+    expect(index).toBe(5);
+    expect(features).toHaveLength(6);
+    expect(features[5]).toEqual({ at: '0404', terrain: null });
+    expect(yaml.startsWith(MAP)).toBe(true);
+    expect(lines[terrainLine - 1]).toBe('    terrain: ');
+    expect(lines[terrainLine - 2]).toBe('  - at: "0404"');
+  });
+
+  it('matches the indentation of the list', () => {
+    const flush = `${HEADER}features:\n- at: "0202"\n  terrain: forest`;
+    const { lines, terrainLine, features } = stubbed(flush);
+    expect(lines[terrainLine - 2]).toBe('- at: "0404"');
+    expect(features.map((f) => f.at)).toEqual(['0202', '0404']);
+  });
+
+  it('can start with an empty at:', () => {
+    expect(stubbed(MAP, '').features[5]).toEqual({ at: '', terrain: null });
+  });
+
+  it('creates the features list when there is none', () => {
+    const { features, lines, terrainLine } = stubbed(HEADER);
+    expect(features).toEqual([{ at: '0404', terrain: null }]);
+    expect(lines[terrainLine - 1]).toBe('    terrain: ');
+    expect(stubbed(HEADER.trimEnd()).features).toEqual([{ at: '0404', terrain: null }]);
+  });
+
+  it('replaces an empty features list', () => {
+    expect(stubbed(`${HEADER}features: []\n`).features).toEqual([{ at: '0404', terrain: null }]);
+    expect(stubbed(`${HEADER}features:\n`).features).toEqual([{ at: '0404', terrain: null }]);
+  });
+
+  it('loads as a map, so the new feature can be edited at once', () => {
+    const { yaml, index } = stubbed(MAP);
+    expect(MapModel.load(yaml).features[index].hexIds).toEqual(hex('0404').id.split(' '));
+    expect(edited(index, hex('0405'), 'extend', yaml).at).toBe('0404 - 0405');
+  });
+});

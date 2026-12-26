@@ -1,10 +1,17 @@
 /**
- * Geometry of the map stage: pan and zoom, which hex is under the pointer, which feature a hex
- * belongs to, and the outline of a feature for highlighting.
+ * Geometry of the map stage: pan and zoom, which hex, hexside or vertex is under the pointer
+ * and which features are there, and the outline of a feature for highlighting.
  */
-import type { FeatureItem, MapModel } from '@hexmap/canvas';
-import { Hex } from '@hexmap/core';
+import {
+  type FeatureItem,
+  type HitResult,
+  hitTest,
+  type MapModel,
+  type ViewportState,
+} from '@hexmap/canvas';
+import { type GeometryType, Hex } from '@hexmap/core';
 import type { Point, RenderGraph, RenderHexCell, WorldRect } from '@hexmap/renderer';
+import { hexPathFor, type MapAtom } from './yaml-mutations';
 
 /** Places the rendered sheet on the stage: stage = (world - sheet min) × scale + (x, y). */
 export interface StageView {
@@ -70,11 +77,114 @@ export function hexAtPoint(graph: RenderGraph, p: Point): RenderHexCell | undefi
   return graph.hexes.find((hex) => hex.id === id);
 }
 
-/** The feature a click on a hex jumps to: the last that names it, else the `@all` base. */
-export function featureAtHex(model: MapModel, hexId: string): number | undefined {
-  const features = model.featuresAtHex(hexId);
-  const named = features.filter((feature) => !feature.isBase);
-  return (named.at(-1) ?? features.at(-1))?.index;
+/** In canvas hit-testing's space, where a hex has a radius of 1, and stage = world. */
+const UNIT_VIEW: ViewportState = { center: { x: 0, y: 0 }, zoom: 1, width: 0, height: 0 };
+/** How far a snapped point moves back toward its hex, so it lies clearly within it. */
+const SNAP_INSET = 0.02;
+
+function atomOfHit(hit: HitResult): MapAtom | undefined {
+  if (hit.type === 'hex') return { id: hit.hexId, geometry: 'hex' };
+  if (hit.type === 'edge') return { id: hit.boundaryId, geometry: 'edge' };
+  if (hit.type === 'vertex') return { id: hit.vertexId, geometry: 'vertex' };
+  return undefined;
+}
+
+/** The point among `candidates` nearest `p`, moved slightly toward `center`. */
+function snapped(p: Point, center: Point, candidates: Point[]): Point {
+  const nearest = candidates.reduce((best, c) =>
+    Math.hypot(c.x - p.x, c.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y) ? c : best
+  );
+  return {
+    x: nearest.x + (center.x - nearest.x) * SNAP_INSET,
+    y: nearest.y + (center.y - nearest.y) * SNAP_INSET,
+  };
+}
+
+/**
+ * The hex, hexside or vertex under a world point, as canvas hit-testing finds it: a vertex or a
+ * hexside when the point is close to one, else the hex. With a `geometry`, the nearest atom of
+ * that geometry instead, wherever in its hex the point is.
+ */
+export function atomAtPoint(
+  model: MapModel,
+  graph: RenderGraph,
+  p: Point,
+  geometry?: GeometryType
+): MapAtom | undefined {
+  const unit = { x: p.x / graph.hexSize, y: p.y / graph.hexSize };
+  const top = graph.orientation;
+  const center = Hex.hexToPixel(Hex.pixelToHex(unit, 1, top), 1, top);
+  const target =
+    geometry === 'edge'
+      ? snapped(unit, center, Hex.hexEdgeMidpoints(center, 1, top))
+      : geometry === 'vertex'
+        ? snapped(unit, center, Hex.hexCorners(center, 1, top))
+        : geometry === 'hex'
+          ? center
+          : unit;
+  const atom = atomOfHit(hitTest(target, UNIT_VIEW, model));
+  if (!atom || (geometry !== undefined && atom.geometry !== geometry)) return undefined;
+  return atom.geometry === 'edge' ? canonicalEdge(model, atom) : atom;
+}
+
+/**
+ * The hexside's ID as HexPath writes it, which is how features are indexed. Hit-testing names a
+ * hexside on the edge of the map differently.
+ */
+function canonicalEdge(model: MapModel, atom: MapAtom): MapAtom {
+  const hexPath = hexPathFor(model);
+  const [id] = hexPath.resolve(hexPath.idToAtom(atom.id, 'edge')).items;
+  return { id, geometry: 'edge' };
+}
+
+/** The features at an atom, topmost first, leaving out the `@all` base. */
+export function featuresAt(model: MapModel, { id, geometry }: MapAtom): number[] {
+  const features =
+    geometry === 'hex'
+      ? model.featuresAtHex(id)
+      : geometry === 'edge'
+        ? model.featuresAtEdge(id)
+        : model.featuresAtVertex(id);
+  return features
+    .filter((feature) => !feature.isBase)
+    .map((feature) => feature.index)
+    .reverse();
+}
+
+/** The geometry of a feature's atoms, or undefined while it has none. */
+export function featureGeometry(feature: FeatureItem | undefined): GeometryType | undefined {
+  if (!feature) return undefined;
+  const count = feature.hexIds.length + feature.edgeIds.length + feature.vertexIds.length;
+  return count > 0 ? feature.geometryType : undefined;
+}
+
+/** What a click picked: the atom, the features there, and which of them is chosen. */
+export interface MapPick {
+  atom: MapAtom;
+  features: number[];
+  position: number;
+}
+
+/**
+ * The features under a click. Clicking the same atom again moves on to the next feature there; a
+ * hexside or vertex that no feature uses gives way to its hex.
+ */
+export function pickAt(
+  model: MapModel,
+  graph: RenderGraph,
+  p: Point,
+  previous?: MapPick
+): MapPick | undefined {
+  let atom = atomAtPoint(model, graph, p);
+  let features = atom ? featuresAt(model, atom) : [];
+  if (atom && atom.geometry !== 'hex' && features.length === 0) {
+    atom = atomAtPoint(model, graph, p, 'hex');
+    features = atom ? featuresAt(model, atom) : [];
+  }
+  if (!atom) return undefined;
+  const again = previous?.atom.id === atom.id && previous.features.join() === features.join();
+  const position = again && features.length > 0 ? (previous.position + 1) % features.length : 0;
+  return { atom, features, position };
 }
 
 export interface FeatureHighlight {
@@ -82,6 +192,8 @@ export interface FeatureHighlight {
   hexes: Point[][];
   /** Endpoints of the feature's hexsides. */
   edges: [Point, Point][];
+  /** Positions of the feature's vertices. */
+  vertices: Point[];
 }
 
 function hexsideEndpoints(graph: RenderGraph, edgeId: string): [Point, Point] | undefined {
@@ -90,16 +202,27 @@ function hexsideEndpoints(graph: RenderGraph, edgeId: string): [Point, Point] | 
   return dir === null ? undefined : Hex.edgeEndpoints(hexA, dir, graph.hexSize, graph.orientation);
 }
 
+function vertexPosition({ hexSize, orientation }: RenderGraph, vertexId: string): Point {
+  const centers = Hex.parseVertexId(vertexId).map((cube) =>
+    Hex.hexToPixel(cube, hexSize, orientation)
+  );
+  return {
+    x: centers.reduce((sum, c) => sum + c.x, 0) / centers.length,
+    y: centers.reduce((sum, c) => sum + c.y, 0) / centers.length,
+  };
+}
+
 export function featureHighlight(
   graph: RenderGraph,
   feature: FeatureItem | undefined
 ): FeatureHighlight {
-  if (!feature) return { hexes: [], edges: [] };
+  if (!feature) return { hexes: [], edges: [], vertices: [] };
   const hexIds = new Set(feature.hexIds);
   return {
     hexes: graph.hexes.filter((hex) => hexIds.has(hex.id)).map((hex) => hex.corners),
     edges: feature.edgeIds
       .map((id) => hexsideEndpoints(graph, id))
       .filter((edge): edge is [Point, Point] => edge !== undefined),
+    vertices: feature.vertexIds.map((id) => vertexPosition(graph, id)),
   };
 }

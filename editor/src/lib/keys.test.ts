@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { horizontalStep } from './keys';
+import { editModeOf, horizontalStep, isTypingTarget } from './keys';
 
 describe('horizontalStep', () => {
   it('is -1 for left, 1 for right and 0 for any other key', () => {
@@ -7,5 +7,43 @@ describe('horizontalStep', () => {
     expect(horizontalStep('ArrowRight')).toBe(1);
     expect(horizontalStep('ArrowUp')).toBe(0);
     expect(horizontalStep('a')).toBe(0);
+  });
+});
+
+describe('editModeOf', () => {
+  const keys = { altKey: false, shiftKey: false, metaKey: false, ctrlKey: false };
+
+  it('maps Cmd or Ctrl to toggle, Shift to extend and Alt to remove', () => {
+    expect(editModeOf({ ...keys, metaKey: true })).toBe('toggle');
+    expect(editModeOf({ ...keys, ctrlKey: true })).toBe('toggle');
+    expect(editModeOf({ ...keys, shiftKey: true })).toBe('extend');
+    expect(editModeOf({ ...keys, altKey: true })).toBe('remove');
+  });
+
+  it('lets Alt win, then Shift, and is undefined for a plain click', () => {
+    expect(editModeOf({ ...keys, altKey: true, metaKey: true })).toBe('remove');
+    expect(editModeOf({ ...keys, shiftKey: true, metaKey: true })).toBe('extend');
+    expect(editModeOf(keys)).toBeUndefined();
+  });
+});
+
+describe('isTypingTarget', () => {
+  it('is true for text fields, selects and editable content', () => {
+    for (const tag of ['input', 'textarea', 'select']) {
+      expect(isTypingTarget(document.createElement(tag))).toBe(true);
+    }
+    const editable = document.createElement('div');
+    // As CodeMirror marks its content.
+    editable.setAttribute('contenteditable', 'true');
+    const inside = document.createElement('span');
+    editable.append(inside);
+    document.body.append(editable);
+    expect(isTypingTarget(inside)).toBe(true);
+    editable.remove();
+  });
+
+  it('is false for anything else', () => {
+    expect(isTypingTarget(document.createElement('button'))).toBe(false);
+    expect(isTypingTarget(null)).toBe(false);
   });
 });

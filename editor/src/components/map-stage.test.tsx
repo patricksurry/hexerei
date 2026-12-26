@@ -36,14 +36,15 @@ function onStage(p: { x: number; y: number }) {
 function setup(props: Partial<MapStageProps> = {}) {
   const handlers = {
     onHover: vi.fn(),
-    onHexClick: vi.fn(),
+    onMapClick: vi.fn(),
     onScanClick: vi.fn(),
     onScaleChange: vi.fn(),
   };
   const all: MapStageProps = {
     svg,
     graph,
-    highlight: { hexes: [], edges: [] },
+    highlight: { hexes: [], edges: [], vertices: [] },
+    loudLabels: false,
     compare: 'opacity',
     opacity: 0.6,
     calibrating: false,
@@ -57,9 +58,19 @@ function setup(props: Partial<MapStageProps> = {}) {
   return { ...result, ...handlers, stage, world, props: all };
 }
 
-function click(stage: HTMLElement, at: { clientX: number; clientY: number }) {
+function click(
+  stage: HTMLElement,
+  at: { clientX: number; clientY: number },
+  keys: { metaKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {}
+) {
   fireEvent.pointerDown(stage, { ...at, button: 0 });
-  fireEvent.pointerUp(stage, at);
+  fireEvent.pointerUp(stage, { ...at, ...keys });
+}
+
+/** Expects a world point to be the center of hex 0303. */
+function expectCenter(point: { x: number; y: number }) {
+  expect(point.x).toBeCloseTo(hex0303?.center.x ?? Number.NaN, 6);
+  expect(point.y).toBeCloseTo(hex0303?.center.y ?? Number.NaN, 6);
 }
 
 describe('MapStage', () => {
@@ -82,28 +93,38 @@ describe('MapStage', () => {
     expect(world()).toBe(`translate(${x}px, ${y}px) scale(${scale})`);
   });
 
-  it('reports the hex under the pointer', () => {
+  it('reports the world point under the pointer', () => {
     const { stage, onHover } = setup();
     fireEvent.pointerMove(stage, onStage(hex0303?.center ?? { x: 0, y: 0 }));
-    expect(onHover).toHaveBeenLastCalledWith('0303');
+    expectCenter(onHover.mock.lastCall?.[0]);
     fireEvent.pointerLeave(stage);
     expect(onHover).toHaveBeenLastCalledWith(undefined);
   });
 
-  it('reports clicks on hexes', () => {
-    const { stage, onHexClick } = setup();
-    click(stage, onStage(hex0303?.center ?? { x: 0, y: 0 }));
-    expect(onHexClick).toHaveBeenCalledWith(hex0303?.id);
+  it('reports clicks with the edit their modifier keys ask for', () => {
+    const { stage, onMapClick } = setup();
+    const at = onStage(hex0303?.center ?? { x: 0, y: 0 });
+    click(stage, at);
+    click(stage, at, { metaKey: true });
+    click(stage, at, { shiftKey: true });
+    click(stage, at, { altKey: true });
+    expect(onMapClick.mock.calls.map(([, mode]) => mode)).toEqual([
+      undefined,
+      'toggle',
+      'extend',
+      'remove',
+    ]);
+    expectCenter(onMapClick.mock.calls[0][0]);
   });
 
   it('pans on drag without clicking', () => {
-    const { stage, world, onHexClick } = setup();
+    const { stage, world, onMapClick } = setup();
     const before = world();
     fireEvent.pointerDown(stage, { clientX: 100, clientY: 100, button: 0 });
     fireEvent.pointerMove(stage, { clientX: 150, clientY: 120, buttons: 1 });
     fireEvent.pointerUp(stage, { clientX: 150, clientY: 120 });
     expect(world()).not.toBe(before);
-    expect(onHexClick).not.toHaveBeenCalled();
+    expect(onMapClick).not.toHaveBeenCalled();
   });
 
   it('zooms with the wheel and fits again on request', () => {
@@ -116,11 +137,31 @@ describe('MapStage', () => {
     expect(world()).toBe(fitted);
   });
 
-  it('highlights the selected feature', () => {
+  it('highlights the selected feature with a dark casing under a bright core', () => {
     const highlight = featureHighlight(graph, model.features[0]);
     const { stage } = setup({ highlight });
-    expect(stage.querySelectorAll('.feature-highlight path')).toHaveLength(1);
-    expect(stage.querySelector('.feature-highlight path')?.getAttribute('d')).toMatch(/^M/);
+    const paths = [...stage.querySelectorAll('.feature-highlight path')];
+    expect(paths.map((path) => path.getAttribute('class'))).toEqual(['halo-casing', 'halo-core']);
+    expect(paths[0].getAttribute('d')).toMatch(/^M/);
+    expect(paths[1].getAttribute('d')).toBe(paths[0].getAttribute('d'));
+  });
+
+  it('marks selected vertices', () => {
+    const highlight = { hexes: [], edges: [], vertices: [{ x: 1, y: 2 }] };
+    const { stage } = setup({ highlight });
+    expect(stage.querySelectorAll('.feature-highlight circle')).toHaveLength(2);
+    expect(stage.querySelector('.feature-highlight path')).toBeNull();
+  });
+
+  it('shows loud hex labels over the map, outside the rendered SVG', () => {
+    const { stage, rerender, props } = setup();
+    expect(stage.querySelector('.loud-labels')).toBeNull();
+    rerender(<MapStage {...props} loudLabels />);
+    const labels = [...stage.querySelectorAll('.overlay .loud-labels text')];
+    expect(labels).toHaveLength(graph.hexes.length);
+    expect(labels.map((text) => text.textContent)).toContain('0303');
+    expect(stage.querySelectorAll('.loud-labels rect')).toHaveLength(graph.hexes.length);
+    expect(stage.querySelector('.map-svg .loud-labels')).toBeNull();
   });
 
   describe('with a reference scan', () => {
@@ -167,10 +208,10 @@ describe('MapStage', () => {
     });
 
     it('sends clicks to the calibration while calibrating', () => {
-      const { stage, onScanClick, onHexClick } = setup({ underlay, calibrating: true });
+      const { stage, onScanClick, onMapClick } = setup({ underlay, calibrating: true });
       const center = hex0303?.center ?? { x: 0, y: 0 };
       click(stage, onStage(center));
-      expect(onHexClick).not.toHaveBeenCalled();
+      expect(onMapClick).not.toHaveBeenCalled();
       const [world, label] = onScanClick.mock.calls[0];
       expect(world.x).toBeCloseTo(center.x, 6);
       expect(world.y).toBeCloseTo(center.y, 6);

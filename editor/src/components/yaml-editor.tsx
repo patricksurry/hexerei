@@ -1,3 +1,4 @@
+import { startCompletion } from '@codemirror/autocomplete';
 import { yaml } from '@codemirror/lang-yaml';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { type Diagnostic, lintGutter, setDiagnostics } from '@codemirror/lint';
@@ -7,6 +8,7 @@ import { tags } from '@lezer/highlight';
 import { basicSetup } from 'codemirror';
 import { useEffect, useRef } from 'react';
 import type { HexmapDiagnostic } from '../lib/diagnostics';
+import { type CompletionOptions, hexmapCompletionSource } from '../lib/yaml-completion';
 
 export interface YamlEditorProps {
   value: string;
@@ -14,8 +16,13 @@ export interface YamlEditorProps {
   diagnostics: readonly HexmapDiagnostic[];
   /** The 1-based line of the cursor, whenever it moves. */
   onCursorLine: (line: number) => void;
-  /** A line to move the cursor to; pass a new object to jump again to the same line. */
-  jumpTo?: { line: number };
+  /**
+   * A line to move the cursor to; pass a new object to jump again to the same line. With `atEnd`,
+   * the cursor goes to the end of the line, and the editor takes focus and offers completions.
+   */
+  jumpTo?: { line: number; atEnd?: boolean };
+  /** The geometry a feature's `at:` resolves to, so `terrain:` completes the right keys. */
+  geometryOf?: CompletionOptions['geometryOf'];
 }
 
 const inkTheme = EditorView.theme(
@@ -54,18 +61,34 @@ function toCodeMirror(diagnostics: readonly HexmapDiagnostic[], length: number):
     }));
 }
 
-/** CodeMirror 6 editor for the `.hexmap.yaml` source, with live diagnostics. */
+/** The smallest replacement that turns `before` into `after`, so the cursor and undo survive. */
+function minimalChange(before: string, after: string) {
+  let start = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < shorter - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  ) {
+    end++;
+  }
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
+/** CodeMirror 6 editor for the `.hexmap.yaml` source, with live diagnostics and completion. */
 export function YamlEditor({
   value,
   onChange,
   diagnostics,
   onCursorLine,
   jumpTo,
+  geometryOf,
 }: YamlEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const callbacks = useRef({ onChange, onCursorLine });
-  callbacks.current = { onChange, onCursorLine };
+  const callbacks = useRef({ onChange, onCursorLine, geometryOf });
+  callbacks.current = { onChange, onCursorLine, geometryOf };
   // The editor is created once with the first text; later text arrives through an effect.
   const initialValue = useRef(value);
 
@@ -80,6 +103,13 @@ export function YamlEditor({
           lintGutter(),
           inkTheme,
           syntaxHighlighting(inkHighlight),
+          EditorState.languageData.of(() => [
+            {
+              autocomplete: hexmapCompletionSource({
+                geometryOf: (at) => callbacks.current.geometryOf?.(at),
+              }),
+            },
+          ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
             if (update.selectionSet || update.docChanged) {
@@ -97,7 +127,7 @@ export function YamlEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
+    editor.dispatch({ changes: minimalChange(editor.state.doc.toString(), value) });
   }, [value]);
 
   useEffect(() => {
@@ -111,10 +141,15 @@ export function YamlEditor({
     const editor = view.current;
     if (!(editor && jumpTo)) return;
     const line = editor.state.doc.line(Math.min(Math.max(1, jumpTo.line), editor.state.doc.lines));
+    const anchor = jumpTo.atEnd ? line.to : line.from;
     editor.dispatch({
-      selection: { anchor: line.from },
-      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+      selection: { anchor },
+      effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
     });
+    if (jumpTo.atEnd) {
+      editor.focus();
+      startCompletion(editor);
+    }
   }, [jumpTo]);
 
   return <div className="yaml-editor" ref={host} />;

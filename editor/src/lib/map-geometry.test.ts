@@ -1,16 +1,20 @@
 import { MapModel } from '@hexmap/canvas';
+import type { GeometryType } from '@hexmap/core';
 import { buildRenderGraph } from '@hexmap/renderer';
 import { describe, expect, it } from 'vitest';
 import {
-  featureAtHex,
+  atomAtPoint,
   featureHighlight,
+  featuresAt,
   fitView,
   hexAtPoint,
   panView,
   parseViewBox,
+  pickAt,
   stageToWorld,
   zoomView,
 } from './map-geometry';
+import { hexPathFor } from './yaml-mutations';
 
 const MAP = `hexmap: "1.0"
 layout:
@@ -24,6 +28,8 @@ terrain:
     city: { kind: point }
   edge:
     river: {}
+  vertex:
+    ford: {}
 features:
   - at: "@all"
     terrain: clear
@@ -101,18 +107,95 @@ describe('hexAtPoint', () => {
   });
 });
 
-describe('featureAtHex', () => {
-  it('picks the topmost feature that names the hex, before the @all base', () => {
-    expect(featureAtHex(model, hex('0303').id)).toBe(2);
-    expect(featureAtHex(model, hex('0202').id)).toBe(1);
+const midpoint = (a: { x: number; y: number }, b: { x: number; y: number }) => ({
+  x: (a.x + b.x) / 2,
+  y: (a.y + b.y) / 2,
+});
+const toward = (from: { x: number; y: number }, to: { x: number; y: number }, share: number) => ({
+  x: from.x + (to.x - from.x) * share,
+  y: from.y + (to.y - from.y) * share,
+});
+const northSide = midpoint(hex('0303').center, hex('0302').center);
+const hexPath = hexPathFor(model);
+const atomOf = (text: string, geometry: GeometryType) => ({
+  id: hexPath.resolve(text).items[0],
+  geometry,
+});
+
+describe('atomAtPoint', () => {
+  it('finds the hex, hexside or vertex nearest a click', () => {
+    const center = hex('0303').center;
+    expect(atomAtPoint(model, graph, center)).toEqual(atomOf('0303', 'hex'));
+    expect(atomAtPoint(model, graph, toward(northSide, center, 0.1))).toEqual(
+      atomOf('0303/N', 'edge')
+    );
+    const corner = hex('0303').corners[0];
+    expect(atomAtPoint(model, graph, toward(corner, center, 0.05))?.geometry).toBe('vertex');
   });
 
-  it('falls back to the base feature', () => {
-    expect(featureAtHex(model, hex('0505').id)).toBe(0);
+  it('finds the nearest atom of a given geometry, however far from it', () => {
+    const nearCenter = toward(hex('0303').center, northSide, 0.2);
+    expect(atomAtPoint(model, graph, nearCenter, 'edge')).toEqual(atomOf('0303/N', 'edge'));
+    expect(atomAtPoint(model, graph, northSide, 'hex')?.geometry).toBe('hex');
+    const vertex = atomAtPoint(model, graph, nearCenter, 'vertex');
+    expect(vertex?.geometry).toBe('vertex');
+    expect(vertex && hexPath.idToAtom(vertex.id, 'vertex')).toMatch(/^030[23]\.\d$/);
   });
 
-  it('is undefined for hexes no feature covers', () => {
-    expect(featureAtHex(MapModel.load(MAP.split('features:')[0]), hex('0505').id)).toBeUndefined();
+  it('finds the hexsides along the edge of the map', () => {
+    const top = hex('0301');
+    const outside = { x: top.center.x, y: top.center.y - graph.hexSize * 0.8 };
+    expect(atomAtPoint(model, graph, outside, 'edge')).toEqual(atomOf('0301/N', 'edge'));
+  });
+
+  it('is undefined off the map', () => {
+    expect(atomAtPoint(model, graph, { x: -1e4, y: -1e4 })).toBeUndefined();
+    expect(atomAtPoint(model, graph, { x: -1e4, y: -1e4 }, 'edge')).toBeUndefined();
+  });
+});
+
+describe('featuresAt', () => {
+  it('lists the features at an atom, topmost first, without the @all base', () => {
+    expect(featuresAt(model, atomOf('0303', 'hex'))).toEqual([2, 1]);
+    expect(featuresAt(model, atomOf('0505', 'hex'))).toEqual([]);
+    expect(featuresAt(model, atomOf('0303/N', 'edge'))).toEqual([3]);
+    expect(featuresAt(model, atomOf('0303.1', 'vertex'))).toEqual([]);
+  });
+});
+
+describe('pickAt', () => {
+  it('picks the features under a click, and cycles through them on the next click', () => {
+    const center = hex('0303').center;
+    const first = pickAt(model, graph, center);
+    expect(first).toMatchObject({ features: [2, 1], position: 0 });
+    expect(pickAt(model, graph, center, first)).toMatchObject({ position: 1 });
+    const third = pickAt(model, graph, center, pickAt(model, graph, center, first));
+    expect(third).toMatchObject({ position: 0 });
+  });
+
+  it('starts over at a different atom', () => {
+    const first = pickAt(model, graph, hex('0303').center);
+    expect(pickAt(model, graph, hex('0202').center, first)).toMatchObject({
+      features: [1],
+      position: 0,
+    });
+  });
+
+  it('falls back to the hex when no feature runs along a clicked hexside', () => {
+    const southSide = midpoint(hex('0202').center, hex('0203').center);
+    const pick = pickAt(model, graph, toward(southSide, hex('0202').center, 0.1));
+    expect(pick).toMatchObject({ atom: atomOf('0202', 'hex'), features: [1] });
+  });
+
+  it('picks hexside features', () => {
+    expect(pickAt(model, graph, toward(northSide, hex('0303').center, 0.1))).toMatchObject({
+      features: [3],
+    });
+  });
+
+  it('picks nothing on a bare hex or off the map', () => {
+    expect(pickAt(model, graph, hex('0505').center)?.features).toEqual([]);
+    expect(pickAt(model, graph, { x: -1e4, y: -1e4 })).toBeUndefined();
   });
 });
 
@@ -138,7 +221,15 @@ describe('featureHighlight', () => {
     }
   });
 
+  it('marks the vertices of a vertex feature', () => {
+    const vertices = MapModel.load(`${MAP}  - at: "0303.1"\n    terrain: ford\n`);
+    const outline = featureHighlight(buildRenderGraph(vertices), vertices.features[4]);
+    expect(outline.vertices).toHaveLength(1);
+    const [p] = outline.vertices;
+    expect(hex('0303').corners.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 1e-6)).toBe(true);
+  });
+
   it('is empty without a feature', () => {
-    expect(featureHighlight(graph, undefined)).toEqual({ hexes: [], edges: [] });
+    expect(featureHighlight(graph, undefined)).toEqual({ hexes: [], edges: [], vertices: [] });
   });
 });

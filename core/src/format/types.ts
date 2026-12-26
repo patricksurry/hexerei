@@ -48,7 +48,8 @@ export interface TerrainStyle {
  * What kind of spatial entity a terrain is: an `area` filling hexes and merging across them, a
  * `path` connecting consecutive hexes, or a `point` of interest within a hex.
  */
-export type TerrainKind = 'area' | 'path' | 'point';
+export const TERRAIN_KINDS = ['area', 'path', 'point'] as const;
+export type TerrainKind = (typeof TERRAIN_KINDS)[number];
 
 export interface TerrainTypeDef {
   name?: string;

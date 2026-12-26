@@ -36,10 +36,7 @@ interface ParsedDocument {
 }
 
 function isValidOrientation(value: unknown): value is Orientation {
-  return (
-    typeof value === 'string' &&
-    ['flat-down', 'flat-up', 'pointy-right', 'pointy-left'].includes(value)
-  );
+  return typeof value === 'string' && (Hex.ORIENTATIONS as readonly string[]).includes(value);
 }
 
 function asNumber(value: unknown, defaultValue: number): number {
