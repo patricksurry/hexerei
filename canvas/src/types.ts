@@ -23,6 +23,7 @@ export interface FeatureItem {
   vertexIds: string[];
   segments?: string[][]; // from HexPathResult.segments, for path rendering
   segmentExits?: SegmentExits[]; // from HexPathResult.segmentExits, index-aligned with segments
+  atomLabels?: Record<string, string>; // from HexPathResult.atomLabels: inline ATOM[Label] names
   elevation?: number;
   properties?: Record<string, unknown>;
   side?: FeatureSide;

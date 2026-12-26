@@ -427,6 +427,47 @@ features: []
     });
   });
 
+  describe('Inline atom labels', () => {
+    const withFeature = (lines: string) => MapModel.load(`${MULTI_GEOM_YAML}${lines}`);
+    const hexId = (col: number, row: number) => Hex.hexId(Hex.offsetToCube(col, row, 'flat-down'));
+
+    it('carries atomLabels from HexPath onto the feature item', () => {
+      const model = withFeature(
+        '  - at: "0101[Alpha] 0303[Omega Point] 0202"\n    terrain: forest\n'
+      );
+      const forest = model.features[1];
+      expect(forest.hexIds).toEqual([hexId(1, 1), hexId(3, 3), hexId(2, 2)]);
+      expect(forest.atomLabels).toEqual({
+        [hexId(1, 1)]: 'Alpha',
+        [hexId(3, 3)]: 'Omega Point',
+      });
+    });
+
+    it('keys edge and vertex labels by their canonical IDs', () => {
+      const model = withFeature(
+        '  - at: "0201/N[Ford]"\n    terrain: river\n  - at: "0101.1[Crossing]"\n    terrain: bridge\n'
+      );
+      const [river, bridge] = model.features.slice(1);
+      expect(river.atomLabels).toEqual({ [river.edgeIds[0]]: 'Ford' });
+      expect(bridge.atomLabels).toEqual({ [bridge.vertexIds[0]]: 'Crossing' });
+    });
+
+    it('leaves atomLabels off features without inline labels', () => {
+      const model = withFeature('  - at: "0101 0202"\n    terrain: forest\n    label: Woods\n');
+      expect(model.features[0]).not.toHaveProperty('atomLabels');
+      expect(model.features[1]).not.toHaveProperty('atomLabels');
+    });
+
+    it('leaves atomLabels off a feature whose path fails to resolve', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const model = withFeature('  - at: "0101[Unclosed"\n    terrain: forest\n');
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+      expect(model.features[1].hexIds).toEqual([]);
+      expect(model.features[1]).not.toHaveProperty('atomLabels');
+    });
+  });
+
   describe('Multi-geometry integration', () => {
     it('verifies full round-trip: YAML -> model -> scene', () => {
       const yaml = `

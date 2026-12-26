@@ -139,6 +139,7 @@ export class MapModel {
     let vertexIds: string[] = [];
     let segments: string[][] | undefined;
     let segmentExits: SegmentExits[] | undefined;
+    let atomLabels: Record<string, string> | undefined;
     let geometryType: 'hex' | 'edge' | 'vertex' = 'hex';
 
     if (f.at) {
@@ -147,6 +148,7 @@ export class MapModel {
         geometryType = result.type;
         segments = result.segments;
         segmentExits = result.segmentExits;
+        atomLabels = result.atomLabels;
         if (result.type === 'hex') {
           hexIds = result.items;
         } else if (result.type === 'edge') {
@@ -173,6 +175,7 @@ export class MapModel {
       vertexIds,
       segments,
       segmentExits,
+      ...(atomLabels && { atomLabels }),
       elevation: f.elevation,
       properties: f.properties,
       side: f.side,
