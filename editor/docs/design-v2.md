@@ -145,9 +145,20 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
 - Add `oil_field` (derrick glyph) recipe to built-in StylePacks.
 - **As built:** `kind: point` terrain that is neither a settlement nor a badge renders as a new `landmark` point kind. Same-kind replacement for `modifier: false` is implemented for areas and points; for paths it is documented in the RFC but the renderer still draws every path.
 
-### Phase 3.2: Editor v2 Core Shell (Split YAML ↔ Live Renderer)
+### Phase 3.2: Editor v2 Core Shell (Split YAML ↔ Live Renderer) ✅
 - Replace `editor/` UI with clean split-pane layout: CodeMirror 6 YAML editor + live `@hexmap/renderer` SVG stage (pan/zoom, `viewRect` culling, style switcher, live knobs, SVG/PNG/YAML export).
 - Wire live schema + `HexPath` diagnostics and bidirectional cursor ↔ map highlighting.
+- **As built:**
+  - `src/lib/diagnostics.ts` checks YAML syntax (at the parser's exact position), required fields (`hexmap`, `layout`, `layout.orientation`, `layout.all`), terrain keys (`isValidTerrainKey`), each feature's `at:` HexPath (errors on the `at:` value; off-map hexes are warnings), and unknown terrain for the geometry the path resolves to. It is hand-written rather than driven by `rfc/hexmap.schema.json`; schema-driven validation remains open.
+  - A broken feature does not blank the map: its `at:` is emptied before `MapModel.load()`, so it draws nothing but keeps its index (and no `console.warn` noise). While the YAML is too broken to load, the last good map stays on screen.
+  - `featureLineRanges` links both ways: the cursor's feature is highlighted on the map in highlighter yellow; clicking a hex jumps the cursor to the `at:` line of the last non-`@all` feature naming that hex.
+  - The stage renders the whole sheet and pans/zooms it with a CSS transform; `viewRect` culling is not used yet. With detail `auto`, the zoom (debounced) sets `renderedHexPx`.
+  - Knobs: region noise, path relaxation, river meander, seed, and grid mode; switching style resets them to that style's defaults.
+
+### Phase 3.4 progress (underlay & comparison, built alongside 3.2)
+- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, sidecar JSON save/load (`{ imageName, scale, offsetX, offsetY, rotationDeg }`), and Opacity / Swipe / X-Ray compare modes.
+- Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
+- Open: IndexedDB persistence of the scan, and flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
 
 ### Phase 3.3: Direct-Manipulation Tools (Map → YAML AST)
 - Implement Select, Paint Hexes, Trace Hex Path, Trace Edge Path, and Place Point tools that mutate `HexMapDocument` cleanly via `HexPath.resolve() -> modify -> serialize()`.

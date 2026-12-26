@@ -8,15 +8,15 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "declaration": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "types": ["vitest/globals"],
-    "outDir": "./dist",
+    "noEmit": true,
+    "types": ["vitest/globals", "vite/client"],
     "baseUrl": ".",
     "paths": {
       "@hexmap/core": ["../core/src/index.ts"],
-      "@hexmap/canvas": ["../canvas/src/index.ts"]
+      "@hexmap/canvas": ["../canvas/src/index.ts"],
+      "@hexmap/renderer": ["../renderer/src/index.ts"]
     }
   },
   "include": ["src"]

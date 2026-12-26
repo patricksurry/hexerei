@@ -28,4 +28,20 @@ describe('downloadFile', () => {
     expect(clickSpy).toHaveBeenCalled();
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock');
   });
+
+  it('downloads an existing blob, such as a PNG, under the given name and type', () => {
+    const created: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      created.push(blob as Blob);
+      return 'blob:png';
+    });
+    const names: string[] = [];
+    clickSpy.mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    downloadFile(new Blob(['png-bytes']), 'map.png', 'image/png');
+    expect(names).toEqual(['map.png']);
+    expect(created[0].type).toBe('image/png');
+    expect(created[0].size).toBe('png-bytes'.length);
+  });
 });

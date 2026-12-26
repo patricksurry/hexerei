@@ -1,17 +1,447 @@
-.font-mono {
-  font-family: var(--font-mono);
+/* Editor v2: a quiet drafting table around the map, an ink pane for the YAML, and one bold
+   element — the highlighter-yellow selection that ties a YAML block to its hexes. */
+:root {
+  --table: #e4e7e1;
+  --table-deep: #d3d8d1;
+  --rule: #8f9a94;
+  --text: #18202a;
+  --text-quiet: #55606a;
+  --ink: #1c2a39;
+  --highlighter: #f5c518;
+  --focus: #2f6fb0;
+  --font-ui: "Avenir Next Condensed", "Avenir Next", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --bar-height: 2.75rem;
 }
 
-.text-muted {
-  color: var(--text-muted);
+* {
+  box-sizing: border-box;
 }
 
-.text-secondary {
-  color: var(--text-secondary);
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
 }
 
-.truncate {
+body {
+  background: var(--table);
+  color: var(--text);
+  font: 15px / 1.4 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* --- Controls ------------------------------------------------------------ */
+
+button,
+.button,
+select,
+input[type="number"] {
+  font: inherit;
+  color: var(--text);
+  background: #f4f6f2;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+}
+
+input[type="number"] {
+  width: 5.5rem;
+  cursor: text;
+}
+
+button:hover,
+.button:hover,
+select:hover {
+  background: #ffffff;
+}
+
+button.is-active {
+  background: var(--highlighter);
+  border-color: #b18c00;
+}
+
+:focus-visible,
+.button:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-quiet);
+}
+
+.field output {
+  min-width: 2.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Top bar ------------------------------------------------------------- */
+
+.top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.5rem;
+  min-height: var(--bar-height);
+  padding: 0.35rem 0.9rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.top-bar .group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.top-bar .group + .group {
+  padding-left: 1.5rem;
+  border-left: 1px solid var(--table-deep);
+}
+
+.wordmark {
+  font-weight: 600;
+  font-size: 1.15rem;
+  letter-spacing: 0.02em;
+  margin-right: 0.6rem;
+}
+
+.knobs {
+  position: relative;
+}
+
+.knobs summary {
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+  background: #f4f6f2;
+}
+
+.knobs summary::-webkit-details-marker {
+  display: none;
+}
+
+.knobs[open] summary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #f4f6f2;
+}
+
+.knobs-panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  display: grid;
+  gap: 0.55rem;
+  min-width: 18rem;
+  padding: 0.8rem;
+  background: #f4f6f2;
+  border: 1px solid var(--rule);
+  box-shadow: 0 6px 18px rgb(28 42 57 / 18%);
+}
+
+.knobs-panel.nudges {
+  grid-template-columns: repeat(4, auto);
+  min-width: 0;
+}
+
+.knobs-panel.nudges .button,
+.knobs-panel.nudges button:not([aria-label]) {
+  grid-column: 1 / -1;
+}
+
+.segmented {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.segmented label {
+  position: relative;
+}
+
+.segmented input {
+  position: absolute;
+  opacity: 0;
+}
+
+.segmented span {
+  display: block;
+  padding: 0.2rem 0.65rem;
+  cursor: pointer;
+  background: #f4f6f2;
+}
+
+.segmented input:checked + span {
+  background: var(--ink);
+  color: #f4f6f2;
+}
+
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* --- Panes --------------------------------------------------------------- */
+
+.panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.yaml-pane {
+  flex: 0 0 var(--pane-width, 40%);
+  min-width: 0;
+  background: var(--ink);
+  overflow: hidden;
+}
+
+.yaml-pane.is-collapsed {
+  display: none;
+}
+
+.yaml-editor {
+  height: 100%;
+  font-size: 13px;
+}
+
+.divider {
+  position: relative;
+  flex: 0 0 8px;
+  background: var(--table-deep);
+}
+
+.divider-handle {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border: 0;
+  cursor: col-resize;
+}
+
+.divider-handle:hover,
+.divider-handle:focus-visible {
+  background: var(--rule);
+}
+
+.divider-toggle {
+  position: absolute;
+  top: 0.6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 0.1rem 0.3rem;
+  line-height: 1;
+}
+
+.stage-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.empty-stage {
+  margin: auto;
+  color: var(--text-quiet);
+}
+
+/* --- Map stage ----------------------------------------------------------- */
+
+.map-stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  background: var(--table-deep);
+}
+
+.map-stage:active {
+  cursor: grabbing;
+}
+
+.map-stage.is-calibrating {
+  cursor: crosshair;
+}
+
+.map-stage .layer {
+  position: absolute;
+  inset: 0;
+}
+
+.map-stage .world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.map-stage .world > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.underlay-layer img {
+  transform-origin: 0 0;
+  max-width: none;
+}
+
+.map-svg svg {
+  display: block;
+}
+
+.overlay {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.feature-highlight path {
+  fill: rgb(245 197 24 / 32%);
+  stroke: var(--highlighter);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  filter: drop-shadow(0 0 1.5px rgb(24 32 42 / 85%));
+}
+
+.calibration-marks circle {
+  fill: none;
+  stroke: #e000e0;
+  stroke-width: 3;
+}
+
+.swipe-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  margin-left: -7px;
+  cursor: ew-resize;
+  z-index: 3;
+}
+
+.swipe-handle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: 2px;
+  background: var(--highlighter);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.stage-controls {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  display: flex;
+  gap: 0.25rem;
+  z-index: 4;
+}
+
+.stage-controls button {
+  min-width: 2rem;
+}
+
+/* --- Calibration prompt and status --------------------------------------- */
+
+.label-prompt {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--ink);
+  color: #f4f6f2;
+  border-radius: 3px;
+}
+
+.label-prompt label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.label-prompt input {
+  width: 6rem;
+  font: 14px var(--font-code);
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--highlighter);
+  border-radius: 2px;
+}
+
+.prompt-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--highlighter);
+}
+
+.status-bar {
+  display: flex;
+  gap: 1.25rem;
+  padding: 0.25rem 0.9rem;
+  border-top: 1px solid var(--rule);
+  color: var(--text-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-bar span:first-child {
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .panes {
+    flex-direction: column;
+  }
+
+  /* Stacked panes split the height evenly; dragging the width does not apply. */
+  .yaml-pane {
+    flex-basis: 40%;
+  }
+
+  .divider-handle {
+    display: none;
+  }
 }

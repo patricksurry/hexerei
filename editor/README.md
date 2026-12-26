@@ -1,79 +1,40 @@
-# HexMap Editor
+# HexMap Editor (v2)
 
-The HexMap Editor is a powerful design tool built for wargamers, hobbyists, and developers who need to create precise, rule-compliant hexagonal maps. Unlike traditional image editors, it operates as a **Spatial IDE**: you can define map features by simply typing coordinates or "painting" with a domain-specific language, seeing immediate visual results. Whether you are recreating a classic board game map or designing a new tactical scenario, the editor provides the precision and automation needed to handle complex grid topologies effortlessly.
+A format-forward editor for `.hexmap.yaml` maps: the YAML on the left, rendered live by
+`@hexmap/renderer` on the right, with an optional reference scan underneath for tracing and
+auditing. See [docs/design-v2.md](docs/design-v2.md) for the design and roadmap.
 
----
+## Run it
 
-## Getting Started (Users)
-
-1. **Launch the Editor**: Follow the developer instructions below to start the local server.
-2. **Explore the Map**: Use your **Mouse Wheel** or **Trackpad** to zoom in and out. **Click and Drag** the canvas to pan around.
-3. **Select Items**: Click on any **Hex**, **Edge**, or **Vertex** to see its details in the Inspector on the right.
-4. **Use the Command Bar**: Press `Cmd+K` (or `Ctrl+K`) to focus the Command Bar at the top. 
-   - **Type Coordinates**: Enter `0101` or `A1` to highlight a hex.
-   - **Define Paths**: Type `0101 0105` to see a path.
-   - **Fill Regions**: Type `0101 0301 0303 0103 !` to define and fill a 3x3 square.
-5. **Manage Features**: View and toggle the map's layers in the **Feature Stack** on the left.
-
----
-
-## Getting Started (Developers)
-
-### Prerequisites
-- Node.js (v18+)
-- npm
-
-### Installation
 From the root of the monorepo:
+
 ```bash
-npm install
+npm install --legacy-peer-deps   # the root lockfile needs it (Stryker's vitest peer range)
+npm run dev -w editor            # http://localhost:5173
 ```
 
-### Development
-Start the Vite development server:
-```bash
-npm run dev -w editor
-```
-The editor will be available at `http://localhost:5173`.
+`npm test -w editor` runs the editor's tests; `npm run build -w editor` type-checks and builds.
+The workspace packages resolve to their TypeScript sources, so nothing needs building first.
 
-### Testing
-Run the test suite:
-```bash
-npm test -w editor
-```
+## Using it
 
-## Architectural Overview
+- **YAML ↔ map.** Edit the YAML and the map redraws as you pause. Problems are underlined in the
+  YAML and counted in the status bar. Put the cursor in a feature to highlight it on the map;
+  click a hex to jump to the feature that sets it.
+- **View.** Choose a style (Watercolor, Topographic, Classic, or X-Ray / Audit), a level of
+  detail, a grid mode, and fine-tune the rest under **Knobs**. These never change the YAML.
+- **Files.** Open or drop a `.hexmap.yaml`, save it, or export the render as SVG or PNG.
+- **Reference scan.** Load or drop an image, then **Calibrate (2-point)**: click the center of a
+  hex on the scan and confirm its label, then do the same for a hex far away. Compare with the
+  opacity slider, the swipe curtain, or X-Ray, which flags dangling rails and rivers and unnamed
+  settlements. **Fine-tune** nudges the scan and saves or loads the calibration as a small JSON
+  file. The scan and its calibration are never written into the map.
+- Drag to pan, scroll to zoom, **Fit** to see the whole map. The divider resizes or hides the
+  YAML pane (arrow keys work when it has focus).
 
-The editor is designed as a high-performance, reactive spatial environment. It uses a decoupled architecture where the mathematical model, visual scene, and UI state are clearly separated.
+## Layout
 
-### Model Layer (from `@hexmap/canvas`)
-- **`MapModel`**: The primary source of truth. It wraps the `@hexmap/core` mesh and provides high-level queries for features, terrain, and labels.
-- **`Scene`**: A render-ready representation of the map. The `buildScene` function performs **frustum culling** and transforms world coordinates to screen space based on the current viewport.
-- **`Viewport`**: Manages the camera state (zoom, center). Contains pure mathematical functions for coordinate projection and camera manipulation.
-- **`HitTest`**: Precise geometric hit-testing for Hexes, Edges, and Vertices using screen-space distances and thresholds.
-- **`Selection`**: Manages the multi-modal selection state (Hex, Edge, Vertex, or Feature) and generates visual highlights.
-- **`Commands`**: Immutable command/inverse pattern for undoable map edits.
-
-### Canvas Rendering (`/src/canvas/`) — editor-specific
-- **`CanvasHost`**: A React component that manages the HTML5 Canvas element, handles input events (mouse, wheel, keyboard), and orchestrates the render loop.
-- **`draw.ts`**: Pure, side-effect-free functions that paint the `Scene` onto a `CanvasRenderingContext2D`. It handles high-DPI scaling, dashed "ghost" geometry, and scalable labels.
-- **`resolve-theme.ts`**: Resolves CSS custom properties into a concrete theme object for the canvas renderer.
-
-### UI Components (`/src/components/`)
-- **`CommandBar`**: The primary input for the "Spatial IDE". Supports live HexPath parsing, syntax highlighting, and command execution (e.g., `>zoom fit`).
-- **`FeatureStack`**: A list-based view of the map features, supporting layering and visibility toggles.
-- **`Inspector`**: Detailed properties and topological info for the current selection.
-
-## Key Features
-
-- **Live HexPath Entry**: Type RFC-compliant expressions into the command bar to see real-time "ghost" previews on the canvas.
-- **Topological Selection**: Select not just hexes, but the edges and vertices between them with canonical ID resolution.
-- **Stagger-Aware Logic**: Full support for "low" (Odd-Q) and "high" (Even-Q) stagger configurations.
-- **Command Mode**: Use the `>` prefix for quick actions like `>zoom fit` or `>clear`.
-
-## Tech Stack
-- **React**: UI orchestration.
-- **TypeScript**: Type safety and domain modeling.
-- **Vite**: Build tool and dev server.
-- **Vitest**: Unit and integration testing.
-- **Canvas API**: High-performance map rendering.
+- `src/lib/` — pure logic, tested without a browser: `diagnostics`, `calibration`,
+  `calibration-flow`, `audit`, `styles`, `map-geometry`, `export-image`, `keys`, `sample-maps`.
+- `src/components/` — `yaml-editor` (CodeMirror 6), `map-stage`, `top-bar`, `pane-divider`.
+- `src/hooks/` — document, underlay and debounce state for `app.tsx`.
