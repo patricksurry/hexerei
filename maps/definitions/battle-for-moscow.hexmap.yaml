@@ -114,37 +114,13 @@ features:
     tags: setup
 
   # === Cities ===
-  - at: "1804"
+  # Inline atom labels (HEX[Name]) name each city of one feature individually.
+  - at: "1804[Smolensk] 1907[Roslavl] 2109[Bryansk] 2201[Rzhev] 2203[Vyazma] 2403[Mozhaisk] 2405[Kaluga] 2409[Orel] 3005[Ryazan]"
     terrain: city
-    label: "Smolensk"
-  - at: "1907"
-    terrain: city
-    label: "Roslavl"
-  - at: "2109"
-    terrain: city
-    label: "Bryansk"
-  - at: "2201"
-    terrain: city
-    label: "Rzhev"
-  - at: "2203"
-    terrain: city
-    label: "Vyazma"
-  - at: "2403"
-    terrain: city
-    label: "Mozhaisk"
-  - at: "2405"
-    terrain: city
-    label: "Kaluga"
-  - at: "2409"
-    terrain: city
-    label: "Orel"
   - at: "2707"
     terrain: city
     label: "Tula"
     tags: victory
-  - at: "3005"
-    terrain: city
-    label: "Ryazan"
   - at: "2703"
     terrain: major_city
     label: "Moscow"
