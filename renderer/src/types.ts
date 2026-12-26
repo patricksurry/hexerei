@@ -348,5 +348,25 @@ export interface StylePack {
     accentColor: string;
   };
 
+  /**
+   * With detail 'auto', the on-screen hex radius in pixels from which each layer is drawn, like a
+   * CSS breakpoint. Each defaults to the size at which its preset level of detail begins.
+   */
+  minHexPx?: LayerBreakpoints;
+
   plugins?: StylePackPlugin[];
+}
+
+/** Hex radii in pixels from which layers appear when the level of detail is 'auto'. */
+export interface LayerBreakpoints {
+  /** Hex coordinates. */
+  coords?: number;
+  /** Trees, reeds and other region-wide scatter. */
+  scatter?: number;
+  /** Fine touches: railroad sleepers, bank ripples, scalloped woodlines. */
+  sleepers?: number;
+  /** Setup badges and the names of overlays. */
+  badges?: number;
+  /** Names of every settlement and of waterways, not only the important places. */
+  minorLabels?: number;
 }

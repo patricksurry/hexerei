@@ -8,6 +8,7 @@ import {
   type TerrainBinder,
 } from './terrain-binding.js';
 import type {
+  LayerBreakpoints,
   Point,
   RenderGraph,
   RenderOptions,
@@ -85,6 +86,42 @@ const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
     labelScale: 1,
   },
 };
+
+/** Where each layer begins by default: where its preset level of detail does. */
+const DEFAULT_BREAKPOINTS: Required<LayerBreakpoints> = {
+  coords: OPERATIONAL_FROM_PX,
+  scatter: OPERATIONAL_FROM_PX,
+  sleepers: TACTICAL_FROM_PX,
+  badges: TACTICAL_FROM_PX,
+  minorLabels: OPERATIONAL_FROM_PX,
+};
+
+/**
+ * What is drawn: an explicit level's preset, or with 'auto', the preset for the size on screen
+ * with each layer switched on from its own breakpoint.
+ */
+function resolveDetailSettings(
+  options: RenderOptions,
+  hexSize: number,
+  breakpoints: LayerBreakpoints = {}
+): DetailSettings {
+  const preset = DETAIL_SETTINGS[resolveDetailLevel(options, hexSize)];
+  if (options.detail && options.detail !== 'auto') return preset;
+  const px = options.renderedHexPx ?? hexSize;
+  const from = { ...DEFAULT_BREAKPOINTS, ...breakpoints };
+  const fullScatter = DETAIL_SETTINGS.tactical.scatter;
+  const thinScatter = DETAIL_SETTINGS.operational.scatter;
+  return {
+    ...preset,
+    coords: px >= from.coords,
+    scatter: px < from.scatter ? 0 : px < TACTICAL_FROM_PX ? thinScatter : fullScatter,
+    fine: px >= from.sleepers,
+    badges: px >= from.badges,
+    regionLabels: px >= from.badges,
+    settlements: px >= from.minorLabels,
+    waterLabels: px >= from.minorLabels,
+  };
+}
 
 // --- Sheet layout -----------------------------------------------------------
 
@@ -183,7 +220,7 @@ export function createRenderContext(
     style,
     hexSize,
     seed,
-    detail: DETAIL_SETTINGS[resolveDetailLevel(options, hexSize)],
+    detail: resolveDetailSettings(options, hexSize, style.minHexPx),
     recipeFor: bindTerrain(graph, style, options),
     recipeKeyOf: bindRecipeKeys(style, options),
     defs: new SvgDefs(style.id),

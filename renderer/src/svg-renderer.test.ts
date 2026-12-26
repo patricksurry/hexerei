@@ -620,6 +620,57 @@ features:
       expect(auto(60)).toBe(fixed('tactical'));
       expect(auto()).toBe(fixed('tactical'));
     });
+
+    describe('per-layer breakpoints', () => {
+      const withBreakpoints = (minHexPx: StylePack['minHexPx'], id = 'classic') =>
+        createStylePack(id, { minHexPx });
+      const auto = (style: StylePack, renderedHexPx: number) =>
+        render(moscowGraph, style, { detail: 'auto', renderedHexPx });
+
+      it('shows each layer from its own hex size on screen', () => {
+        const style = withBreakpoints({ coords: 8 });
+        expect(layerNames(auto(style, 10))).toContain('coords');
+        expect(layerNames(auto(style, 7.9))).not.toContain('coords');
+        // The other layers keep their usual breakpoints.
+        expect(layerNames(auto(style, 10))).not.toContain('scatter');
+      });
+
+      it('lets badges and sleepers appear before tactical detail', () => {
+        const style = withBreakpoints({ badges: 20, sleepers: 20 }, 'watercolor');
+        expect(layer(auto(style, 24), 'badges')?.childElementCount).toBe(35);
+        expect(countIn(auto(style, 24), '[data-part=sleepers]')).toBe(1);
+        expect(layer(auto(STYLE_PACKS.watercolor, 24), 'badges')).toBeNull();
+        expect(countIn(auto(STYLE_PACKS.watercolor, 24), '[data-part=sleepers]')).toBe(0);
+        expect(countIn(auto(style, 19), '[data-part=sleepers]')).toBe(0);
+      });
+
+      it('holds back scatter and minor labels until their breakpoints', () => {
+        const style = withBreakpoints({ scatter: 60, minorLabels: 30 }, 'watercolor');
+        expect(layerNames(auto(style, 40))).not.toContain('scatter');
+        expect(layerNames(auto(style, 60))).toContain('scatter');
+        const labels = textsIn(auto(style, 24), 'labels');
+        expect(labels).toEqual(expect.arrayContaining(['Moscow', 'Tula']));
+        expect(labels).not.toContain('Orel');
+        expect(labels).not.toContain('Oka');
+        expect(textsIn(auto(style, 30), 'labels')).toEqual(expect.arrayContaining(['Orel', 'Oka']));
+      });
+
+      it('scatters thinly below tactical detail and fully from it', () => {
+        const style = withBreakpoints({ scatter: 8 }, 'watercolor');
+        const trees = (px: number) => layer(auto(style, px), 'scatter')?.childElementCount ?? 0;
+        expect(trees(10)).toBe(trees(24));
+        expect(trees(10)).toBeLessThan(trees(40));
+      });
+
+      it('leaves explicit levels of detail as they are', () => {
+        const style = withBreakpoints({ coords: 1000, badges: 1, sleepers: 1, scatter: 1 });
+        const fixed = (detail: RenderOptions['detail'], pack: StylePack) =>
+          renderSvg(moscowGraph, pack, { detail, renderedHexPx: 10 });
+        for (const detail of ['overview', 'operational', 'tactical'] as const) {
+          expect(fixed(detail, style)).toBe(fixed(detail, STYLE_PACKS.classic));
+        }
+      });
+    });
   });
 
   describe('landmarks', () => {

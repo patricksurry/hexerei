@@ -36,6 +36,7 @@ export type {
   DetailLevel,
   FillPattern,
   GridMode,
+  LayerBreakpoints,
   NeatlineStyle,
   OutlineMode,
   Point,
