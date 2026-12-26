@@ -3,7 +3,7 @@
  * atoms in a feature's `at:` HexPath, or start a new feature.
  *
  * The YAML AST locates what to change, and HexPath builds the new value with
- * `resolve() -> modify segments -> serialize()`. Each mutation returns the smallest text edit
+ * `resolve() -> modify segments -> serialize()`, keeping inline `ATOM[Label]` names. Each mutation returns the smallest text edit
  * (usually just the `at:` scalar), so comments and formatting elsewhere stay exactly as written
  * and the YAML editor's undo history sees one small change.
  */
@@ -146,7 +146,9 @@ export function editFeatureAt(
 
   const path = editedPath(pathOf(result), result, atom.id, mode);
   if (typeof path === 'string') return { ok: false, reason: path };
-  const value = hexPath.serialize(path.segments, atom.geometry, path.exits);
+  // Untouched atoms keep their inline labels; serialize() leaves out those of removed atoms.
+  const { atomLabels } = result;
+  const value = hexPath.serialize(path.segments, atom.geometry, path.exits, { atomLabels });
   const [from, to] = rangeOf(atNode);
   return { ok: true, edit: { from, to, insert: JSON.stringify(value) } };
 }

@@ -111,6 +111,51 @@ describe('editFeatureAt', () => {
     });
   });
 
+  describe('inline atom labels', () => {
+    const labeled = (at: string, path: string) => MAP.replace(at, JSON.stringify(path));
+    const woods = (path: string) => labeled('"0202 0303"', path);
+    const road = (path: string) => labeled('"0202 - 0203"', path);
+
+    it('keeps the labels of untouched atoms when adding one', () => {
+      const source = woods('0202[North Wood] 0303[South Wood]');
+      expect(edited(1, hex('0404'), 'toggle', source).at).toBe(
+        '0202[North Wood], 0303[South Wood], 0404'
+      );
+    });
+
+    it('drops the label of a toggled-off atom, for good', () => {
+      const source = woods('0202[North Wood] 0303[South Wood]');
+      const { yaml, at } = edited(1, hex('0303'), 'toggle', source);
+      expect(at).toBe('0202[North Wood]');
+      expect(edited(1, hex('0303'), 'toggle', yaml).at).toBe('0202[North Wood], 0303');
+    });
+
+    it('keeps labels along a path that is extended', () => {
+      const source = road('0202[Start] - 0203[Bend]');
+      expect(edited(2, hex('0204'), 'extend', source).at).toBe('0202[Start] - 0203[Bend] - 0204');
+    });
+
+    it('keeps the labels on both sides of a removed hex, and drops its own', () => {
+      const source = road('0202[A] - 0203[B] - 0204[C]');
+      expect(edited(2, hex('0203'), 'remove', source).at).toBe('0202[A], 0204[C]');
+    });
+
+    it('keeps the label of the hexside a path enters by', () => {
+      const source = road('0202/N[Gate] - 0202 - 0203');
+      expect(edited(2, hex('0204'), 'extend', source).at).toBe('0202/N[Gate] - 0202 - 0203 - 0204');
+    });
+
+    it('drops the label of the hexside a path no longer leaves by', () => {
+      const source = road('0202 - 0203 - 0203/S[Exit]');
+      expect(edited(2, hex('0204'), 'extend', source).at).toBe('0202 - 0203 - 0204');
+    });
+
+    it('keeps the labels of hexsides', () => {
+      const source = labeled('"0303/N"', '0303/N[Ford]');
+      expect(edited(3, edge('0303/S'), 'toggle', source).at).toBe('0302/S[Ford], 0303/S');
+    });
+  });
+
   it('changes only the at: value, keeping quotes, comments and the rest of the file', () => {
     const { yaml } = edited(1, hex('0404'), 'toggle');
     expect(yaml).toBe(MAP.replace('"0202 0303" # woods', '"0202, 0303, 0404" # woods'));
