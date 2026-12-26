@@ -82,6 +82,27 @@ function hexsideOf(
   return createHexside(edgeId, edgeVertexIds(hex, direction, ctx.top), ctx);
 }
 
+/** The hexes an atom touches, and where its name goes: hex center, hexside midpoint or vertex. */
+function atomPlace(
+  atomId: string,
+  geometry: GeometryType,
+  ctx: Geometry
+): { hexIds: string[]; position: Point } | undefined {
+  if (geometry === 'vertex') {
+    const hexIds = Hex.parseVertexId(atomId).map(Hex.hexId);
+    return { hexIds, position: vertexPosition(atomId, ctx) };
+  }
+  if (geometry === 'hex') {
+    return { hexIds: [atomId], position: Hex.hexToPixel(Hex.hexFromId(atomId), ctx.size, ctx.top) };
+  }
+  const { hexA, hexB, direction } = Hex.parseBoundaryId(atomId);
+  const side = direction ?? Hex.boundaryDirection(hexA, atomId);
+  if (side === null) return undefined;
+  const { midpoint } = createHexside(atomId, edgeVertexIds(hexA, side, ctx.top), ctx);
+  const hexIds = [hexA, hexB].flatMap((hex) => (hex ? [Hex.hexId(hex)] : []));
+  return { hexIds, position: midpoint };
+}
+
 /** The hexside that a hex shares with its neighbor, as seen from the hex. */
 export function hexsideBetween(
   { hexSize, orientation }: RenderGraph,
@@ -299,21 +320,32 @@ function labelsWithin(hexIds: Set<string>, features: FeatureItem[]): string[] {
   return [...new Set(touching.flatMap(({ label }) => (label ? [label] : [])))];
 }
 
+/** The inline labels that `features` give to hexes among `hexIds`, as [hexId, label]. */
+function atomLabelsWithin(hexIds: Set<string>, features: FeatureItem[]): [string, string][] {
+  return features.flatMap(({ atomLabels = {} }) =>
+    Object.entries(atomLabels).filter(([id]) => hexIds.has(id))
+  );
+}
+
 function buildRegions(cells: RenderHexCell[], ctx: GraphContext): RenderRegion[] {
   const featuresByTerrain = groupByTerrain(terrainFeatures(ctx.model, 'hex'));
   const regions: RenderRegion[] = [];
   for (const [terrain, { modifier, hexIds: pool }] of collectAreas(cells, ctx)) {
+    const features = featuresByTerrain.get(terrain) ?? [];
     for (const { hexIds, outer, holes } of outlineAreas(pool, ctx)) {
       const [firstHexId] = hexIds;
+      // A hex named inline, e.g. `... fill 1621[Pripet Marshes]`, is where the name goes.
+      const named = atomLabelsWithin(hexIds, features);
+      const featureLabels = labelsWithin(hexIds, features);
       regions.push({
         id: `${terrain}:${firstHexId}`,
         terrain,
         modifier,
-        labels: labelsWithin(hexIds, featuresByTerrain.get(terrain) ?? []),
+        labels: [...new Set([...featureLabels, ...named.map(([, label]) => label)])],
         hexIds: [...hexIds],
         outer,
         holes,
-        labelAnchor: innermostCenter(hexIds, ctx),
+        labelAnchor: innermostCenter(named.length > 0 ? [named[0][0]] : hexIds, ctx),
       });
     }
   }
@@ -502,8 +534,9 @@ function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPo
       kind === 'vertex' ? vertexIds.filter(vertexOnMap) : hexIds.filter((id) => centers.has(id));
     locationIds.forEach((locationId, i) => {
       const id = `${terrain}:${locationId}`;
-      // A multi-hex feature shows its label once, on its first location.
-      const ownLabel = i === 0 ? label : undefined;
+      // An inline atom label names its own location; otherwise a multi-hex feature shows its
+      // label once, on its first location.
+      const ownLabel = feature.atomLabels?.[locationId] ?? (i === 0 ? label : undefined);
       const existing = points.get(id);
       if (existing) {
         existing.label ??= ownLabel;
@@ -530,24 +563,49 @@ function lineOf({ segments = [] }: FeatureItem, onMap: (id: string) => boolean):
   return hexIds.length > 1 ? hexIds : [];
 }
 
+/** The label of a whole feature: along its line of hexes, or centered within them. */
+function featureMapLabel(
+  feature: FeatureItem,
+  centers: Map<string, Point>,
+  ctx: GraphContext
+): RenderMapLabel[] {
+  const { label, geometryType, index } = feature;
+  const onMap = (id: string) => centers.has(id);
+  const hexIds = feature.hexIds.filter(onMap);
+  if (!label || geometryType !== 'hex' || hexIds.length === 0) return [];
+  const line = lineOf(feature, onMap).flatMap((id) => centers.get(id) ?? []);
+  return [
+    {
+      id: `label:${index}`,
+      text: label,
+      hexIds,
+      path: line.length > 0 ? line : undefined,
+      position: innermostCenter(hexIds, ctx),
+    },
+  ];
+}
+
+/** A label centered on each atom that the feature names inline, where it is on the map. */
+function atomMapLabels(
+  { index, geometryType, atomLabels = {} }: FeatureItem,
+  centers: Map<string, Point>,
+  ctx: GraphContext
+): RenderMapLabel[] {
+  return Object.entries(atomLabels).flatMap(([atomId, text]) => {
+    const place = atomPlace(atomId, geometryType, ctx);
+    const hexIds = place?.hexIds.filter((id) => centers.has(id)) ?? [];
+    if (!place || hexIds.length === 0) return [];
+    return [{ id: `label:${index}:${atomId}`, text, hexIds, position: place.position }];
+  });
+}
+
 function buildMapLabels(cells: RenderHexCell[], ctx: GraphContext): RenderMapLabel[] {
   const centers = new Map(cells.map(({ id, center }) => [id, center]));
-  const onMap = (id: string) => centers.has(id);
-  return ctx.model.features.flatMap((feature): RenderMapLabel[] => {
-    const { terrain, label, geometryType, index } = feature;
-    const hexIds = feature.hexIds.filter(onMap);
-    if (terrain !== '' || !label || geometryType !== 'hex' || hexIds.length === 0) return [];
-    const line = lineOf(feature, onMap).flatMap((id) => centers.get(id) ?? []);
-    return [
-      {
-        id: `label:${index}`,
-        text: label,
-        hexIds,
-        path: line.length > 0 ? line : undefined,
-        position: innermostCenter(hexIds, ctx),
-      },
-    ];
-  });
+  return ctx.model.features.flatMap((feature) =>
+    feature.terrain === ''
+      ? [...featureMapLabel(feature, centers, ctx), ...atomMapLabels(feature, centers, ctx)]
+      : []
+  );
 }
 
 // --- Map information --------------------------------------------------------

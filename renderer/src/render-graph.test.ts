@@ -475,6 +475,116 @@ terrain:
     });
   });
 
+  describe('inline atom labels', () => {
+    const centerOf = (graph: RenderGraph, label: string) =>
+      graph.hexes.find((h) => h.label === label)?.center;
+
+    it('names each point after its own atom label', () => {
+      const graph = graphOf([
+        'at: "0202[Rzhev] 0404[Tula] 0303", terrain: city',
+        'at: "0201[Ploesti] 0401[Maikop]", terrain: oil_field',
+        'at: "0301[HQ] 0302", terrain: german_setup',
+      ]);
+      expect(graph.points.map((p) => [p.terrain, p.label])).toEqual([
+        ['city', 'Rzhev'],
+        ['city', 'Tula'],
+        ['city', undefined],
+        ['oil_field', 'Ploesti'],
+        ['oil_field', 'Maikop'],
+        ['german_setup', 'HQ'],
+        ['german_setup', undefined],
+      ]);
+    });
+
+    it('falls back to the feature label on its first location', () => {
+      const graph = graphOf(['at: "0202 0404[Tula] 0303", terrain: city, label: "Towns"']);
+      expect(graph.points.map((p) => p.label)).toEqual(['Towns', 'Tula', undefined]);
+    });
+
+    it('names vertex points after their atom labels', () => {
+      const graph = graphOf(['at: "0303.1[Old Bridge] 0202.1", terrain: bridge']);
+      expect(graph.points.map((p) => [p.kind, p.label])).toEqual([
+        ['vertex', 'Old Bridge'],
+        ['vertex', undefined],
+      ]);
+    });
+
+    it('names a region after a labeled hex inside it, anchored on that hex', () => {
+      const graph = graphOf([
+        'at: "0202 - 0402 - 0404 - 0204 fill 0402[Pripet Marshes]", terrain: water',
+      ]);
+      const marsh = only(regionsOf(graph, 'water'));
+      expect(marsh.labels).toEqual(['Pripet Marshes']);
+      expect(marsh.labelAnchor).toEqual(centerOf(graph, '0402'));
+    });
+
+    it('adds atom labels after the feature labels of a region', () => {
+      const graph = graphOf([
+        'at: "0202 - 0402 - 0404 - 0204 fill 0303[Heart]", terrain: forest, label: "Wood"',
+      ]);
+      const wood = only(regionsOf(graph, 'forest'));
+      expect(wood.labels).toEqual(['Wood', 'Heart']);
+      expect(wood.labelAnchor).toEqual(centerOf(graph, '0303'));
+    });
+
+    it('keeps each atom label with the part of the region that holds its hex', () => {
+      const graph = graphOf([
+        'at: "0101[North] 0404 - 0405[South]", terrain: forest',
+        'at: "0405", terrain: water',
+      ]);
+      const [north, south] = regionsOf(graph, 'forest');
+      expect(north.labels).toEqual(['North']);
+      expect(north.labelAnchor).toEqual(centerOf(graph, '0101'));
+      // 0405 became water, so the southern wood is unnamed and keeps its own anchor.
+      expect(south.labels).toEqual([]);
+      expect(south.labelAnchor).toEqual(centerOf(graph, '0404'));
+    });
+
+    it('places each labeled atom of a label-only feature as a map label', () => {
+      const graph = graphOf(['at: "0202[Kiev] 0404[Minsk] 0303"']);
+      expect(
+        graph.mapLabels.map(({ text, hexIds, position, path }) => [text, hexIds, position, path])
+      ).toEqual([
+        [
+          'Kiev',
+          [graph.hexes.find((h) => h.label === '0202')?.id],
+          centerOf(graph, '0202'),
+          undefined,
+        ],
+        [
+          'Minsk',
+          [graph.hexes.find((h) => h.label === '0404')?.id],
+          centerOf(graph, '0404'),
+          undefined,
+        ],
+      ]);
+      expect(new Set(graph.mapLabels.map(({ id }) => id)).size).toBe(2);
+    });
+
+    it('keeps the feature label of a label-only feature alongside its atom labels', () => {
+      const graph = graphOf(['at: "0203 - 0503[Border]", label: "GERMANY"']);
+      expect(graph.mapLabels.map(({ text }) => text)).toEqual(['GERMANY', 'Border']);
+      expect(graph.mapLabels[1].position).toEqual(centerOf(graph, '0503'));
+    });
+
+    it('places labeled hexsides and vertices of label-only features', () => {
+      const graph = graphOf(['at: "0303/N[Gap]"', 'at: "0303.1[Pass]"', 'at: "0909[Nowhere]"']);
+      const [gap, pass] = graph.mapLabels;
+      expect(graph.mapLabels).toHaveLength(2);
+      const hex0303 = graph.hexes.find((h) => h.label === '0303');
+      const corners = hex0303?.corners ?? [];
+      const nearestCorner = (p: Point) => Math.min(...corners.map((c) => distance(c, p)));
+      expect(gap.text).toBe('Gap');
+      expect(distance(gap.position, hex0303?.center ?? gap.position)).toBeCloseTo(
+        (SIZE * Math.sqrt(3)) / 2
+      );
+      expect(gap.hexIds).toContain(hex0303?.id);
+      expect(pass.text).toBe('Pass');
+      expect(nearestCorner(pass.position)).toBeCloseTo(0);
+      expect(pass.hexIds).toContain(hex0303?.id);
+    });
+  });
+
   describe('region label anchors', () => {
     it('anchors a region label at the hex deepest inside it', () => {
       const graph = graphOf([
@@ -507,6 +617,29 @@ terrain:
       expect(graph.points.filter((p) => p.terrain === 'soviet_setup')).toHaveLength(13);
       expect(graph.edgeChains.flatMap((c) => c.labels)).toContain('Moskva');
       graph.edgeChains.forEach(expectContiguous);
+    });
+
+    it('names every city', () => {
+      const cities = graph.points.filter((p) => p.kind === 'settlement');
+      const named = Object.fromEntries(
+        cities.map(({ locationId, label }) => [
+          graph.hexes.find((h) => h.id === locationId)?.label,
+          label,
+        ])
+      );
+      expect(named).toEqual({
+        '1804': 'Smolensk',
+        '1907': 'Roslavl',
+        '2109': 'Bryansk',
+        '2201': 'Rzhev',
+        '2203': 'Vyazma',
+        '2403': 'Mozhaisk',
+        '2405': 'Kaluga',
+        '2409': 'Orel',
+        '2707': 'Tula',
+        '3005': 'Ryazan',
+        '2703': 'Moscow',
+      });
     });
 
     it('places all 11 railroad exits on the outer border', () => {

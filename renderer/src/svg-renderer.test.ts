@@ -169,6 +169,50 @@ describe('renderSvg', () => {
     expect(textsIn(document, 'labels')).toEqual(['Remagen']);
   });
 
+  describe('inline atom labels', () => {
+    const tactical = (features: string[]) =>
+      render(graphOf(features), 'classic', { detail: 'tactical' });
+    const centerOf = (graph: RenderGraph, label: string) =>
+      graph.hexes.find((hex) => hex.label === label)?.center ?? { x: NaN, y: NaN };
+
+    it('names every city of a single feature individually', () => {
+      const document = tactical(['at: "0202[Rzhev] 0404[Tula] 0303", terrain: city']);
+      expect(countIn(document, '[data-layer=settlements] > g')).toBe(3);
+      expect(textsIn(document, 'labels')).toEqual(['Rzhev', 'Tula']);
+    });
+
+    it.each(
+      Object.keys(STYLE_PACKS)
+    )('draws one labeled feature exactly like one feature per city in %s', (id) => {
+      const combined = graphOf(['at: "0202[Rzhev] 0404[St. Tula]", terrain: city']);
+      const separate = graphOf([
+        'at: "0202", terrain: city, label: "Rzhev"',
+        'at: "0404", terrain: city, label: "St. Tula"',
+      ]);
+      const svg = renderSvg(combined, id, { detail: 'tactical' });
+      expect(svg).toContain('St. Tula');
+      expect(svg).toBe(renderSvg(separate, id, { detail: 'tactical' }));
+    });
+
+    it('letters an area name on the hex labeled inline', () => {
+      const graph = graphOf([
+        'at: "0202 - 0402 - 0404 - 0204 fill 0402[Pripet Marshes]", terrain: water',
+      ]);
+      const document = render(graph, 'classic', { detail: 'tactical' });
+      const [name] = [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])];
+      expect(name.textContent).toBe('Pripet Marshes');
+      expect(Number(name.getAttribute('x'))).toBeCloseTo(centerOf(graph, '0402').x);
+    });
+
+    it('letters each labeled atom of a label-only feature on the map', () => {
+      const graph = graphOf(['at: "0202[Kiev] 0404[Minsk] 0303"']);
+      const document = render(graph, 'classic', { detail: 'tactical' });
+      const names = [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])];
+      expect(names.map((t) => t.textContent)).toEqual(['Kiev', 'Minsk']);
+      expect(Number(names[1].getAttribute('x'))).toBeCloseTo(centerOf(graph, '0404').x);
+    });
+  });
+
   it('defaults to a built-in style and rejects unknown ones', () => {
     expect(renderSvg(moscowGraph)).toBe(renderSvg(moscowGraph, 'watercolor'));
     expect(() => renderSvg(moscowGraph, 'cubist')).toThrow(/cubist/);
