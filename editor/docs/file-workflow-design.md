@@ -80,3 +80,15 @@ Session state belongs to one browser on one machine. Calibration JSON save/load 
   unsaved changes and the file has also changed, the draft wins and Save's conflict check applies.
 - Two browser tabs on the same map are not coordinated: the last autosave wins, while the file itself
   is still protected by the conflict check.
+
+## As built
+
+- Submenus unfold inside the File menu rather than flying out.
+- Files with CRLF line endings are read, and so saved, with LF.
+- Undo history, like the selection, belongs to one map and ends on switching to another.
+
+## Follow-up
+
+Whether facts about the map itself, such as the scan's name and calibration or a preferred style,
+should be saved under the format's `extensions` needs its own design. The image, drafts and
+comparison settings would stay in the browser either way.

@@ -24,8 +24,7 @@ Editor v2 flips the model—inspired by **Mermaid Live**, **GeoJSON.io**, and **
 
 ```text
 +----------------------------------------------------------------------------------+
-| [Open YAML] [Save] [Export SVG/PNG]  |  Style: [Watercolor v] [Detail: Auto v]   |
-|  [Grid: Full v] [Underlay: Off/On]   |  [Compare: Opacity | Swipe | X-Ray]       |
+| hexerei   File   View   Underlay       battle-for-moscow.hexmap.yaml ●            |
 +--------------------------------------+-------------------------------------------+
 |                                      |                                           |
 |   YAML + HexPath Editor (CM6)        |        Live Interactive Map Stage         |
@@ -41,6 +40,7 @@ Editor v2 flips the model—inspired by **Mermaid Live**, **GeoJSON.io**, and **
 +--------------------------------------+-------------------------------------------+
 ```
 
+- **Menus and files:** see [file-workflow-design.md](file-workflow-design.md).
 - **Resizable split pane:** Collapse the YAML pane when reviewing/exporting; collapse the toolbar when editing YAML directly.
 - **No heavy sidebar inspector:** Terrain definitions, metadata, and features live right in the YAML pane (with collapsible YAML sections, schema validation squiggles, and inline color swatches next to hex colors).
 
@@ -74,7 +74,7 @@ Designed specifically for **tracing new maps** and **auditing/fixing VLM-extract
 
 ### 4.1 Loading & Persistence
 - Drag-and-drop (or file picker) any local `.jpg`/`.png`/`.webp` scan onto the map stage.
-- Stored purely in browser session / IndexedDB (keyed by `metadata.id`)—**never written into `.hexmap.yaml`**.
+- Stored purely in browser session / IndexedDB (one record per open map; see [file-workflow-design.md](file-workflow-design.md))—**never written into `.hexmap.yaml`**.
 - Optional export/import of a tiny sidecar calibration JSON (`{ imageName, scale, offsetX, offsetY, rotationDeg }`) if the user wants to share/keep calibration alongside a scan.
 
 ### 4.2 Two-Point Interactive Grid Calibration
@@ -158,7 +158,8 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
 ### Phase 3.4 progress (underlay & comparison, built alongside 3.2)
 - Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, sidecar JSON save/load (`{ imageName, scale, offsetX, offsetY, rotationDeg }`), and Opacity / Swipe / X-Ray compare modes.
 - Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
-- Open: IndexedDB persistence of the scan, and flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
+- Done: the scan and its calibration persist in IndexedDB ([file-workflow-design.md](file-workflow-design.md)).
+- Open: flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
 
 ### Phase 3.3: Direct-Manipulation Tools (Map → YAML AST) ✅
 - Implement Select, Paint Hexes, Trace Hex Path, Trace Edge Path, and Place Point tools that mutate `HexMapDocument` cleanly via `HexPath.resolve() -> modify -> serialize()`.
