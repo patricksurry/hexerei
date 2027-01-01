@@ -202,6 +202,15 @@ describe('MapStage', () => {
       expect(layer?.style.clipPath).toBe('inset(0px 0px 0px 55%)');
     });
 
+    it('keeps hold of the curtain when a drag outruns its narrow handle', () => {
+      setup({ underlay, compare: 'swipe' });
+      const handle = screen.getByRole('slider', { name: 'Swipe curtain' });
+      const capture = vi.fn();
+      handle.setPointerCapture = capture;
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 7 });
+      expect(capture).toHaveBeenCalledWith(7);
+    });
+
     it('shows the map at full strength in X-ray mode', () => {
       const { stage } = setup({ underlay, compare: 'xray', opacity: 0.2 });
       expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('1');

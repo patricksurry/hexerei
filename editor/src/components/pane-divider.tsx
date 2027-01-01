@@ -37,6 +37,8 @@ export function PaneDivider(props: {
           aria-valuemin={MIN_PERCENT}
           aria-valuemax={MAX_PERCENT}
           aria-valuenow={Math.round(props.width)}
+          // The handle is narrow; without this a quick drag leaves it behind.
+          onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
           onPointerMove={onPointerMove}
           onKeyDown={onKeyDown}
         />

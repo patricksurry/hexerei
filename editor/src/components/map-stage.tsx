@@ -303,7 +303,11 @@ export function MapStage(props: MapStageProps) {
           aria-valuenow={Math.round(swipe * 100)}
           style={{ left: `${swipe * 100}%` }}
           onKeyDown={onSwipeKey}
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            // The handle is narrow; without this a quick drag leaves it behind.
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
           onPointerMove={onSwipeDrag}
         />
       )}
