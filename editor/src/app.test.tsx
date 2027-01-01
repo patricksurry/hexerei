@@ -522,7 +522,7 @@ features:
 
   describe('toolbar', () => {
     const opacity = () => screen.queryByRole('slider', { name: 'Map opacity' });
-    const mapOpacity = () => stage().querySelector<HTMLElement>('.map-layer')?.style.opacity;
+    const mapOpacity = () => stage().querySelector<HTMLElement>('.map-svg')?.style.opacity;
     const audit = () => stage().querySelector('[data-plugin="audit"]');
     const xray = () => screen.getByRole('button', { name: 'X-Ray' });
 

@@ -32,10 +32,14 @@ The workspace packages resolve to their TypeScript sources, so nothing needs bui
   kept in this browser as you work, so Back, a reload or quitting loses nothing but undo history.
   **Open Recent** returns to other maps, saved or not. This
   does not follow you to another browser.
-- **Reference scan.** Load (**Underlay** menu) or drop an image, then **Calibrate (2-point)**: click
-  the center of a hex on the scan and confirm its label, then do the same for a hex far away.
-  Compare with the opacity slider, the swipe curtain, or X-Ray, which flags dangling rails and
-  rivers and unnamed settlements. The arrows nudge the scan.
+- **Reference scan.** Load (**Underlay** menu) or drop an image. The scan is then shown by itself:
+  click the center of a hex near its top left corner and confirm its label, then do the same near
+  the bottom right. Escape leaves it for later; **Calibrate (2-point)** starts again. The arrows in
+  the menu nudge the scan.
+- **On the map.** The bar at the bottom fades the map over the scan, and switches **X-Ray**, which
+  flags dangling rails and rivers and unnamed settlements, and **Labels+** (`L`).
+- **Short paths.** Clicking on the map writes `0101 - 0104` rather than every hex in between.
+  **Edit > Simplify Paths** does the same for the whole map; it never changes what is drawn.
 - **What the map remembers.** The scan's name, its two anchor hexes and the chosen style and knobs
   are written to `extensions.hexerei` in the YAML, where they can also be edited by hand; see
   [docs/map-extensions-design.md](docs/map-extensions-design.md). The image itself stays in this
@@ -50,6 +54,7 @@ The workspace packages resolve to their TypeScript sources, so nothing needs bui
   `session` and `session-store` (what is kept between visits), `map-files` (files on disk),
   `map-extension` (the `hexerei` block).
 - `src/components/` — `workspace` (one map), `yaml-editor` (CodeMirror 6), `map-stage`,
-  `title-bar`, `menu` and the File, View and Underlay menus, `pane-divider`.
+  `stage-toolbar`, `calibration-prompt`, `title-bar`, `menu` and the File, Edit, View and Underlay
+  menus, `pane-divider`.
 - `src/hooks/` — `use-session` (the current map, autosave and file commands), and the document,
   underlay and editing state of a workspace.

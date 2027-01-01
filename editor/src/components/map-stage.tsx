@@ -1,5 +1,6 @@
 import type { Point, RenderGraph, WorldRect } from '@hexmap/renderer';
 import {
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
   type RefObject,
@@ -132,11 +133,19 @@ function LoudLabels({ graph }: { graph: RenderGraph }) {
 /** Pans and zooms the stage with the pointer and wheel, and keeps the view in state. */
 function useStageView(stage: RefObject<HTMLDivElement | null>, sheet: WorldRect) {
   const [view, setView] = useState<StageView>({ scale: 1, x: 0, y: 0 });
-  const fit = useCallback(() => {
-    const element = stage.current;
-    if (!element) return;
-    setView(fitView(sheet, { width: element.clientWidth, height: element.clientHeight }));
-  }, [stage, sheet]);
+  const latestSheet = useRef(sheet);
+  latestSheet.current = sheet;
+  /** Shows the whole map, or a corner of its scan. */
+  const show = useCallback(
+    (focus?: ScanFocus) => {
+      const element = stage.current;
+      if (!element) return;
+      const size = { width: element.clientWidth, height: element.clientHeight };
+      const on = latestSheet.current;
+      setView(focus ? focusView(on, size, focus) : fitView(on, size));
+    },
+    [stage]
+  );
 
   useEffect(() => {
     const element = stage.current;
@@ -152,7 +161,7 @@ function useStageView(stage: RefObject<HTMLDivElement | null>, sheet: WorldRect)
     return () => element.removeEventListener('wheel', onWheel);
   }, [stage]);
 
-  return { view, setView, fit };
+  return { view, setView, show };
 }
 
 /** The live map, with an optional reference scan beneath it and the selection above it. */
@@ -163,25 +172,26 @@ export function MapStage(props: MapStageProps) {
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const [sheetKey, setSheetKey] = useState('');
   const [sheet, setSheet] = useState<WorldRect>(EMPTY_SHEET);
-  const { view, setView, fit } = useStageView(stage, sheet);
+  const { view, setView, show } = useStageView(stage, sheet);
   const { onScaleChange } = props;
 
-  // A new sheet size means a new map: take the new size and fit it.
   const nextSheet = parseViewBox(svg) ?? EMPTY_SHEET;
   const nextKey = JSON.stringify(nextSheet);
   if (nextKey !== sheetKey) {
     setSheetKey(nextKey);
     setSheet(nextSheet);
+    // A style can change the sheet around the map; the map itself stays put.
+    const [dx, dy] = [nextSheet.minX - sheet.minX, nextSheet.minY - sheet.minY];
+    setView((current) => panView(current, dx * current.scale, dy * current.scale));
   }
+  // A map of another size, or another corner of the scan, is shown afresh.
+  const mapKey = JSON.stringify(graph.bounds);
+  const shown = useRef<{ mapKey: string; focus?: ScanFocus } | null>(null);
   useEffect(() => {
-    const element = stage.current;
-    if (!(element && focus)) {
-      fit();
-      return;
-    }
-    const size = { width: element.clientWidth, height: element.clientHeight };
-    setView(focusView(sheet, size, focus));
-  }, [fit, focus, setView, sheet]);
+    if (shown.current?.mapKey === mapKey && shown.current.focus === focus) return;
+    shown.current = { mapKey, focus };
+    show(focus);
+  }, [mapKey, focus, show]);
   useEffect(() => onScaleChange(view.scale), [view.scale, onScaleChange]);
 
   useEffect(() => {
@@ -230,7 +240,10 @@ export function MapStage(props: MapStageProps) {
     width,
     height,
   };
-  const mapLayerStyle = underlay && { opacity: calibrating ? 1 : opacity };
+  const mapStyle: CSSProperties = {
+    opacity: underlay && opacity,
+    visibility: calibrating ? 'hidden' : undefined,
+  };
   const markRadius = graph.hexSize * 0.25;
 
   return (
@@ -262,13 +275,9 @@ export function MapStage(props: MapStageProps) {
           </div>
         </div>
       )}
-      <div className="layer map-layer" style={mapLayerStyle}>
+      <div className="layer map-layer">
         <div className="world" style={worldStyle}>
-          <div
-            className="map-svg"
-            ref={svgHost}
-            style={{ visibility: calibrating ? 'hidden' : undefined }}
-          />
+          <div className="map-svg" ref={svgHost} style={mapStyle} />
           <svg
             className="overlay"
             viewBox={`${sheet.minX} ${sheet.minY} ${width} ${height}`}
@@ -303,7 +312,7 @@ export function MapStage(props: MapStageProps) {
         >
           −
         </button>
-        <button type="button" aria-label="Fit map" onClick={fit}>
+        <button type="button" aria-label="Fit map" onClick={() => show()}>
           Fit
         </button>
       </div>

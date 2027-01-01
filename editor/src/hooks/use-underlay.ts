@@ -42,6 +42,25 @@ function fileNameOf(path: string): string {
   return path.split(/[\\/]/).at(-1) ?? path;
 }
 
+function cornerOf({ minX, minY, maxX, maxY }: WorldRect, corner: ScanFocus['corner']): Point {
+  return corner === 'top-left' ? { x: minX, y: minY } : { x: maxX, y: maxY };
+}
+
+/** Until it is calibrated, a scan sits at the top left of the map, as wide as the map. */
+function unlockedTransform({ minX, minY, maxX }: WorldRect, size?: Size): SimilarityTransform {
+  const scale = size ? (maxX - minX) / size.width : 1;
+  return { scale, rotationRad: 0, offsetX: minX, offsetY: minY };
+}
+
+/** The spots chosen so far, in world units. */
+function marksOf(flow: CalibrationFlow, transform: SimilarityTransform): Point[] {
+  if (flow.step === 'off') return [];
+  return [
+    ...(flow.first ? [flow.first.world] : []),
+    ...(flow.step === 'label' ? [imageToWorld(transform, flow.image)] : []),
+  ];
+}
+
 /** The reference scan under the map, lined up by the two anchors in the YAML. */
 export function useUnderlay(input: UnderlayInput) {
   const { graph, hint, setHint, setScan, editable, report } = input;
@@ -61,25 +80,20 @@ export function useUnderlay(input: UnderlayInput) {
     [graph]
   );
   const locked = useMemo(() => transformFrom(hint?.anchors ?? [], centerOf), [hint, centerOf]);
-  // Until it is calibrated, the scan sits at the top left of the map, as wide as the map.
-  const transform: SimilarityTransform = useMemo(
-    () =>
-      locked ?? {
-        scale: imageSize ? (bounds.maxX - bounds.minX) / imageSize.width : 1,
-        rotationRad: 0,
-        offsetX: bounds.minX,
-        offsetY: bounds.minY,
-      },
+  const transform = useMemo(
+    () => locked ?? unlockedTransform(bounds, imageSize),
     [locked, imageSize, bounds]
   );
   const corner = flow.step !== 'off' && flow.first ? 'bottom-right' : 'top-left';
   const isCalibrating = flow.step !== 'off';
   const focus = useMemo((): ScanFocus | undefined => {
     if (!(isCalibrating && imageSize)) return undefined;
-    const { width, height } = imageSize;
-    const spot = corner === 'top-left' ? { x: 0, y: 0 } : { x: width, y: height };
-    const shown = width * transform.scale * FOCUS_SHARE;
-    return { corner, at: imageToWorld(transform, spot), width: shown };
+    const at = cornerOf(
+      { minX: 0, minY: 0, maxX: imageSize.width, maxY: imageSize.height },
+      corner
+    );
+    const width = imageSize.width * transform.scale * FOCUS_SHARE;
+    return { corner, at: imageToWorld(transform, at), width };
   }, [isCalibrating, imageSize, transform, corner]);
 
   const load = (file: File) => {
@@ -109,9 +123,7 @@ export function useUnderlay(input: UnderlayInput) {
 
   /** Suggests the hex at the corner in view; until the scan is lined up, the click says nothing. */
   const scanClick = (world: Point) => {
-    const { minX, minY, maxX, maxY } = bounds;
-    const spot = corner === 'top-left' ? { x: minX, y: minY } : { x: maxX, y: maxY };
-    const suggestion = (graph && hexNearest(graph, spot)?.label) ?? '';
+    const suggestion = (graph && hexNearest(graph, cornerOf(bounds, corner))?.label) ?? '';
     setFlow((current) => clickScan(current, worldToImage(transform, world), suggestion));
   };
 
@@ -135,12 +147,6 @@ export function useUnderlay(input: UnderlayInput) {
     setHint({ ...hint, anchors });
   };
 
-  const marks: Point[] = [];
-  if (scan && flow.step !== 'off') {
-    if (flow.first) marks.push(flow.first.world);
-    if (flow.step === 'label') marks.push(imageToWorld(transform, flow.image));
-  }
-
   return {
     /** The scan as the stage draws it, once its image has a URL. */
     underlay: scan && url ? { name: scan.name, url, transform } : undefined,
@@ -150,7 +156,7 @@ export function useUnderlay(input: UnderlayInput) {
     missing: scan ? undefined : expected,
     flow,
     focus,
-    marks,
+    marks: marksOf(flow, transform),
     load,
     onImageLoad: setImageSize,
     clear,

@@ -468,12 +468,14 @@ button.is-active {
 
 /* --- Calibration prompt and status --------------------------------------- */
 
+/* Clear of both corners of the scan that calibration looks at. */
 .calibration-prompt {
   border: 0;
+  margin: 0;
   position: absolute;
-  top: 0.75rem;
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: 3rem;
+  left: 0.75rem;
+  max-width: calc(100% - 12rem);
   z-index: 5;
   display: flex;
   flex-wrap: wrap;

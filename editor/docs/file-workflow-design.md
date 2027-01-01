@@ -33,15 +33,17 @@ undo history across reloads.
 
 ### Menus
 
-    File                          View                 Underlay
-      New                           Style, Detail        Load Image…
-      Open…            Cmd+O        Grid, Knobs          Calibrate (2-point)
-      Open Recent >                 Labels+ (L)          Compare, Opacity, Fine-tune
-      Save             Cmd+S                             Save / Load Calibration…
-      Save As…         Shift+Cmd+S                       Clear
+    File                          Edit                 View              Underlay
+      New                           Simplify Paths       Style, Detail     Load Image…
+      Open…            Cmd+O                             Grid, Knobs       Calibrate (2-point)
+      Open Recent >                                                        Fine-tune
+      Save             Cmd+S                                               Clear
+      Save As…         Shift+Cmd+S
       Revert to Saved
       Export > SVG, PNG
       Examples > Battle for Moscow, The Russian Campaign
+
+Opacity, X-Ray and Labels+ are in a [toolbar on the map](editing-improvements-design.md#toolbar).
 
 The file name sits beside the menus, with a dot while there are unsaved changes; the browser tab's
 title shows the same. Ctrl replaces Cmd off the Mac. New has no shortcut: browsers reserve Cmd+N.

@@ -15,7 +15,7 @@ Editor v2 flips the model—inspired by **Mermaid Live**, **GeoJSON.io**, and **
 
 1. **HexMap-format-forward:** The `.hexmap.yaml` text document is a **first-class live pane** alongside the rendered map. Every visual edit directly mutates the YAML AST (preserving comments and formatting via `HexMapDocument` + `HexPath.resolve() -> modify -> serialize()`), and every YAML edit re-renders the map in ~20–45 ms.
 2. **Renderer-native:** Uses `@hexmap/renderer` directly (not a separate ad-hoc Canvas 2D draw loop), so you author and inspect maps in **Watercolor**, **Topographic**, **Classic**, or a high-contrast **Wireframe / X-Ray** drafting mode.
-3. **Reference image underlay & comparison:** Drop any scanned map image underneath the HexMap, lock the grid in 10 seconds with 2-point calibration, and compare side-by-side via opacity, swipe curtain, or X-Ray mode—making it effortless to trace new maps or fix extraction gaps (hanging rails, missing rivers, misaligned swamps) without a brittle CV pipeline.
+3. **Reference image underlay & comparison:** Drop any scanned map image underneath the HexMap, lock the grid in 10 seconds with 2-point calibration, and compare them via opacity or X-Ray mode—making it effortless to trace new maps or fix extraction gaps (hanging rails, missing rivers, misaligned swamps) without a brittle CV pipeline.
 4. **Strict Format vs. StylePack separation:** `.hexmap.yaml` stays 100% semantic and portable. Terrain never says how it is drawn. The scan's calibration and the preferred style are hints under `extensions.hexerei` that any tool may ignore ([map-extensions-design.md](map-extensions-design.md)).
 
 ---
@@ -85,8 +85,7 @@ No manual pixel math required:
 
 ### 4.3 Comparison Modes
 1. **Opacity Blend:** Slider `0%–100%` for the rendered SVG over the underlay scan.
-2. **Swipe Curtain:** Draggable vertical (or horizontal) split line—original scan on the left, rendered HexMap on the right.
-3. **X-Ray / Audit Mode:** Renders the HexMap with transparent clear-terrain fill, crisp hex grid, bold high-contrast rails/rivers/terrain outlines, and **automatic visual flags** for common extraction bugs:
+2. **X-Ray / Audit Mode:** Renders the HexMap with transparent clear-terrain fill, crisp hex grid, bold high-contrast rails/rivers/terrain outlines, and **automatic visual flags** for common extraction bugs:
    - *Dangling rail/river endpoints* (paths ending mid-map without meeting a city, another path, water, or a border exit)
    - *Unlabeled settlements* or *unmapped terrain keys*
 
@@ -155,7 +154,7 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
   - Knobs: region noise, path relaxation, river meander, seed, and grid mode; switching style resets them to that style's defaults.
 
 ### Phase 3.4 progress (underlay & comparison, built alongside 3.2)
-- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, both kept in the YAML, and Opacity / Swipe / X-Ray compare modes.
+- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, both kept in the YAML, and the opacity slider and X-Ray. A swipe curtain was built too, and removed as unused ([editing-improvements-design.md](editing-improvements-design.md)).
 - Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
 - Done: the scan and its calibration persist in IndexedDB ([file-workflow-design.md](file-workflow-design.md)).
 - Open: flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
@@ -164,7 +163,7 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
 - Implement Select, Paint Hexes, Trace Hex Path, Trace Edge Path, and Place Point tools that mutate `HexMapDocument` cleanly via `HexPath.resolve() -> modify -> serialize()`.
 - **As built:** modifier clicks rather than a tool palette; any geometry (hex, hexside, vertex) works with every gesture.
   - **Edits** (`src/lib/yaml-mutations.ts`, pure): with a feature selected, `Cmd/Ctrl`-click toggles the clicked atom in its `at:`, `Shift`-click extends the last segment to it (`A - B`), `Alt`-click removes it (splitting a path; outer `startEdge`/`endEdge` exits are kept). With nothing selected, `Cmd/Ctrl`-click — or the **+ New Feature** button, with an empty `at:` — appends `- at: "…"` with a blank `terrain:` to `features:` (creating the list if need be), puts the cursor at the end of `terrain:` and opens completion. The YAML AST locates the `at:` scalar and HexPath builds its new value, but the edit is applied as the **smallest text replacement** (just that scalar, written double-quoted), because a full `Document.toString()` does not round-trip our maps byte for byte. Comments and layout elsewhere are untouched and CodeMirror's undo sees one small change; the editor also applies external updates as a minimal diff so the cursor stays put.
-  - Re-serializing an `at:` canonicalizes it: space-separated atoms become `, `-separated, shortest-path runs (`A - D`) are written out hex by hex, and `fill` regions expand to their hexes. The `@all` base is never edited.
+  - Re-serializing an `at:` canonicalizes it: space-separated atoms become `, `-separated, straight runs are written short (`A - D`; see [editing-improvements-design.md](editing-improvements-design.md#shorter-paths)), and `fill` regions expand to their hexes. The `@all` base is never edited.
   - Clicks snap to the selected feature's own geometry once it has atoms (nearest hexside or vertex, wherever in the hex the click lands); otherwise canvas `hitTest` decides (vertex within 0.25, hexside within 0.3 hex radii, else hex).
   - **Selection** (`src/lib/map-geometry.ts`, `src/hooks/use-map-editing.ts`): plain clicks ignore `@all`, pick hexside/vertex features near an edge or corner (falling back to the hex when none is there), and cycle through all features at the same atom, topmost first, with a `1/9: railroad · … · major_city` pill whose names jump to each. A click on a bare hex or beside the map, or `Escape`, clears the selection; moving the YAML cursor selects again. The status bar names the atom under the pointer (`Hex 2703`, `Hexside 2109/N`, `Vertex 0303.2`).
   - Hexsides on the map border come back from canvas `hitTest` as `…|VOID|dir` IDs, while HexPath (and so `MapModel`'s feature index) names them by both cubes; the editor normalizes hit hexsides through `idToAtom → resolve`.
@@ -178,7 +177,7 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
 ### Phase 3.4: Reference Image Underlay & Audit Mode
 - Drag-and-drop scan loader + IndexedDB persistence.
 - 2-point interactive grid calibrator (`Hex A` + `Hex B` → exact affine transform).
-- Opacity slider, Swipe curtain comparator, and X-Ray / Audit mode (highlighting dangling paths and unlabeled settlements).
+- Opacity slider and X-Ray / Audit mode (highlighting dangling paths and unlabeled settlements).
 
 ---
 

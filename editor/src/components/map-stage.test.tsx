@@ -143,6 +143,30 @@ describe('MapStage', () => {
     expect(world()).toBe(fitted);
   });
 
+  it('stays where it is when a style changes only the sheet around the map', () => {
+    const { stage, rerender, props, onHover } = setup();
+    fireEvent.wheel(stage, { deltaY: -400, clientX: 300, clientY: 200 });
+    const spot = { clientX: 300, clientY: 200 };
+    fireEvent.pointerMove(stage, spot);
+    const before = onHover.mock.lastCall?.[0];
+    const { minX, minY, maxX, maxY } = sheet;
+    const untitled = `${minX + 5} ${minY + 40} ${maxX - minX - 10} ${maxY - minY - 60}`;
+    rerender(<MapStage {...props} svg={svg.replace(/viewBox="[^"]+"/, `viewBox="${untitled}"`)} />);
+    fireEvent.pointerMove(stage, spot);
+    const after = onHover.mock.lastCall?.[0];
+    expect(after.x).toBeCloseTo(before.x, 6);
+    expect(after.y).toBeCloseTo(before.y, 6);
+  });
+
+  it('fits a map of another size', () => {
+    const { world, rerender, props } = setup();
+    const other = buildRenderGraph(MapModel.load(MAP.replaceAll('05', '09')));
+    const otherSvg = renderSvg(other, 'classic');
+    rerender(<MapStage {...props} graph={other} svg={otherSvg} />);
+    const { scale } = fitView(parseViewBox(otherSvg) ?? sheet, STAGE);
+    expect(world()).toContain(`scale(${scale})`);
+  });
+
   it('highlights the selected feature with a dark casing under a bright core', () => {
     const highlight = featureHighlight(graph, model.features[0]);
     const { stage } = setup({ highlight });
@@ -204,9 +228,10 @@ describe('MapStage', () => {
       expect(onUnderlayLoad).toHaveBeenCalledWith({ width: 3000, height: 2000 });
     });
 
-    it('blends the map over it', () => {
+    it('blends the map over it, but not the selection and labels', () => {
       const { stage } = setup({ underlay, opacity: 0.4 });
-      expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('0.4');
+      expect(stage.querySelector<HTMLElement>('.map-svg')?.style.opacity).toBe('0.4');
+      expect(stage.querySelector('.overlay')?.closest('[style*="opacity"]')).toBeNull();
     });
 
     it('reports an image that cannot be shown', () => {
@@ -243,7 +268,6 @@ describe('MapStage', () => {
         expect(stage.querySelector('.feature-highlight, .loud-labels')).toBeNull();
         expect(screen.queryByRole('button', { name: 'Tool' })).toBeNull();
         expect(stage.querySelector('.calibration-marks circle')).toBeVisible();
-        expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('1');
         rerender(<MapStage {...props} calibrating={false} />);
         expect(svgHost()).toBeVisible();
         expect(svgHost()?.querySelector('title')?.textContent).toBe('Stage Test');

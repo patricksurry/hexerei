@@ -38,7 +38,7 @@ extensions:
 | In the YAML | In the browser |
 |---|---|
 | Image path, anchors | The image itself |
-| Style pack, changed knobs, seed, grid | Opacity, compare mode, detail level |
+| Style pack, changed knobs, seed, grid | Opacity, X-Ray, detail level |
 | | Unsaved draft, file handle |
 
 ## Behavior
