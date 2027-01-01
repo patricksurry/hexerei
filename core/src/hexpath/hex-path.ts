@@ -111,6 +111,9 @@ function liftLabels(path: string): { text: string; labels: string[] } {
 /** Relative steps: 3n, 2ne, sw, 3*s, etc. */
 const STEP = /^(\d*)\*?(n|ne|se|s|sw|nw|e|w)$/i;
 
+/** What a path may hold, besides atoms, for `simplify` to touch it. */
+const PLAIN_OPERATORS: readonly string[] = ['-', '~', ','];
+
 /** Options passed to HexPath constructor — all fields optional (defaults applied). */
 export interface HexPathOptions {
   labelFormat?: string; // "CCRR", "RRCC", "Axx", etc.
@@ -127,6 +130,49 @@ interface ResolvedHexPathOptions {
   firstCol: number;
   firstRow: number;
   context?: Map<string, string[]>;
+}
+
+/** The furthest index that a route from `ids[from]` reaches by way of exactly the ids between. */
+type Reach = (ids: string[], from: number) => number;
+
+/** The ids of a connected segment that its route cannot do without. */
+function waypointsOf(ids: string[], reach: Reach): string[] {
+  const waypoints = [ids[0]];
+  for (let at = 0; at < ids.length - 1; ) {
+    at = Math.max(at + 1, reach(ids, at));
+    waypoints.push(ids[at]);
+  }
+  return waypoints;
+}
+
+/** The shortest run of atoms worth connecting: two are no shorter for it. */
+const MIN_RUN = 3;
+
+/** Connects each run of atoms, from whatever segments, that one route names in order. */
+function joinRuns(segments: string[][], reach: Reach): string[][] {
+  const ids = segments.flat();
+  /** Where a new segment starts. */
+  const starts = new Set<number>();
+  let offset = 0;
+  for (const segment of segments) {
+    starts.add(offset);
+    offset += segment.length;
+  }
+  for (let at = 0; at < ids.length; ) {
+    const end = reach(ids, at);
+    const isRun = end - at + 1 >= MIN_RUN;
+    if (isRun) for (let i = at + 1; i <= end; i++) starts.delete(i);
+    at = isRun ? end : at + 1;
+  }
+  const bounds = [...starts, ids.length];
+  return bounds.slice(1).map((end, i) => ids.slice(bounds[i], end));
+}
+
+/** Whether two results name the same atoms alike; if `joinable`, however they are connected. */
+function isSamePath(a: HexPathResult, b: HexPathResult, joinable: boolean): boolean {
+  const described = ({ segments, ...rest }: HexPathResult) =>
+    JSON.stringify([rest, joinable || segments]);
+  return described(a) === described(b);
 }
 
 export class HexPath {
@@ -616,6 +662,68 @@ export class HexPath {
       .filter((atoms) => atoms.length > 0)
       .map((atoms) => atoms.join(' - '))
       .join(', ');
+  }
+
+  /**
+   * The same path with no more atoms than it needs: each connected path drops the waypoints its
+   * route passes anyway, e.g. `0101 - 0102 - 0103` becomes `0101 - 0103`.
+   *
+   * With `joinable`, for features that look the same whether or not their atoms are connected,
+   * runs of three or more separate atoms that a route would name in order are connected too.
+   *
+   * The result names the same atoms in the same order, with the same exits and labels. A path
+   * that would not be shorter is returned as it is, and so is one written with keywords or
+   * relative steps, or made of vertices. Throws if the path does not resolve.
+   */
+  simplify(path: string, { joinable = false }: { joinable?: boolean } = {}): string {
+    const before = this.resolve(path);
+    const atomCount = this.plainAtomCount(path);
+    if (atomCount === undefined || before.type === 'vertex') return path;
+
+    const { type, atomLabels = {}, segmentExits, segments = [] } = before;
+    const isLabeled = (id: string) => Object.hasOwn(atomLabels, id);
+    const reach = (ids: string[], from: number) => this.routeReach(ids, from, type, isLabeled);
+    const connected = joinable && !segmentExits ? joinRuns(segments, reach) : segments;
+    const waypoints = connected.map((ids) => waypointsOf(ids, reach));
+    const short = this.serialize(waypoints, type, segmentExits, { atomLabels });
+
+    const isShorter = waypoints.flat().length < atomCount && short.length <= path.length;
+    return isShorter && isSamePath(this.resolve(short), before, joinable) ? short : path;
+  }
+
+  /** How many atoms a path writes out, or undefined if it holds more than atoms and connectors. */
+  private plainAtomCount(path: string): number | undefined {
+    const atoms = this.tokenize(path).tokens.filter((token) => !PLAIN_OPERATORS.includes(token));
+    const isPlain = atoms.every((token) => this.isAtomLike(token) && !STEP.test(token));
+    return isPlain ? atoms.length : undefined;
+  }
+
+  /**
+   * Index of the furthest atom whose route from the one at `from` is exactly the atoms between,
+   * going no further than the next atom that must be written out.
+   */
+  private routeReach(
+    ids: string[],
+    from: number,
+    type: GeometryType,
+    mustWrite: (id: string) => boolean
+  ): number {
+    let reach = from;
+    for (let to = from + 1; to < ids.length; to++) {
+      const route = this.routeBetween(ids[from], ids[to], type);
+      // Part of a shortest route is a shortest route, so no longer one can match either.
+      if (route.length !== to - from + 1) break;
+      if (route.every((id, i) => id === ids[from + i])) reach = to;
+      if (mustWrite(ids[to])) break;
+    }
+    return reach;
+  }
+
+  /** The atoms that `from - to` names. */
+  private routeBetween(from: string, to: string, type: GeometryType): string[] {
+    if (type === 'edge') return this.resolveEdgeShortestPath(from, to);
+    const route = this.resolveShortestPath(Hex.hexFromId(from), Hex.hexFromId(to));
+    return route.map((cube) => this.formatId(cube));
   }
 
   /**

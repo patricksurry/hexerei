@@ -1263,4 +1263,179 @@ describe('HexPath RFC Compliance', () => {
       });
     });
   });
+
+  describe('simplify', () => {
+    /** Every atom of a path written out, as a list of clicks leaves it. */
+    const spelledOut = (path: string) => {
+      const { segments = [], type, segmentExits, atomLabels } = hexPath.resolve(path);
+      return hexPath.serialize(segments, type, segmentExits, { atomLabels });
+    };
+    const atomsOf = (path: string) =>
+      hexPath.resolve(path).items.map((id) => hexPath.idToAtom(id, hexPath.resolve(path).type));
+
+    it.each([
+      ['0101 - 0102 - 0103 - 0104', '0101 - 0104'],
+      ['0101 - 0102 - 0103, 0501 - 0502 - 0503', '0101 - 0103, 0501 - 0503'],
+      ['0101 - 0102, 0501 - 0502 - 0503', '0101 - 0102, 0501 - 0503'],
+    ])('drops the waypoints of %s that the route passes anyway', (path, expected) => {
+      expect(hexPath.simplify(path)).toBe(expected);
+    });
+
+    it.each([
+      '0105 - 0101 - 0501',
+      '0101/N - 0503/N',
+      '0303 - 0306 - 0303',
+    ])('finds the corners of %s again', (path) => {
+      const short = hexPath.simplify(spelledOut(path));
+      expect(atomsOf(short)).toEqual(atomsOf(path));
+      expect(short.split(' - ').length).toBeLessThanOrEqual(path.split(' - ').length);
+    });
+
+    it('keeps inline labels and the hexsides a path leaves by', () => {
+      expect(
+        hexPath.simplify('0101/N[In] - 0101 - 0102 - 0103[Mid] - 0104 - 0105 - 0106 - 0106/S')
+      ).toBe('0101/N[In] - 0101 - 0103[Mid] - 0106 - 0106/S');
+    });
+
+    it('leaves separate atoms apart unless they may be joined', () => {
+      expect(hexPath.simplify('0101 0102 0103 0104')).toBe('0101 0102 0103 0104');
+      expect(hexPath.simplify('0101 0102 0103 0104', { joinable: true })).toBe('0101 - 0104');
+    });
+
+    it.each([
+      // Two neighbors are no shorter joined.
+      ['0101, 0102, 0501', '0101, 0102, 0501'],
+      ['0101, 0102, 0103, 0501', '0101 - 0103, 0501'],
+      ['0501, 0101, 0102, 0103', '0501, 0101 - 0103'],
+      // A new leg starts where the last one ended.
+      ['0105, 0104, 0103, 0102, 0101, 0601, 0602, 0603', '0105 - 0101, 0601 - 0603'],
+      // A path that is joined already goes on, and stays joined.
+      ['0101 - 0102 - 0103, 0104, 0501', '0101 - 0104, 0501'],
+      ['0101 - 0102, 0501, 0502, 0503', '0101 - 0102, 0501 - 0503'],
+      ['0101, 0102[Mid], 0103', '0101, 0102[Mid], 0103'],
+      ['0101, 0102, 0103[Mid], 0104', '0101 - 0103[Mid], 0104'],
+    ])('joins %s as %s', (path, expected) => {
+      expect(hexPath.simplify(path, { joinable: true })).toBe(expected);
+    });
+
+    it('continues a joined run around a corner', () => {
+      const clicked = atomsOf('0105 - 0101 - 0501').join(', ');
+      const short = hexPath.simplify(clicked, { joinable: true });
+      expect(atomsOf(short)).toEqual(atomsOf(clicked));
+      expect(short).not.toContain(',');
+    });
+
+    it.each([
+      ['0101 - 0102 - 0103, 0501, 0502, 0503', false, '0101 - 0103, 0501, 0502, 0503'],
+      [
+        '0101/N - 0101 - 0102 - 0103, 0501, 0502, 0503',
+        true,
+        '0101/N - 0101 - 0103, 0501, 0502, 0503',
+      ],
+    ])('shortens only the connected part of %s (joinable: %s)', (path, joinable, expected) => {
+      expect(hexPath.simplify(path, { joinable })).toBe(expected);
+    });
+
+    it('leaves the text alone when its own version would name other hexes', () => {
+      // Labels counted from 0101 are read and written differently, so nothing round-trips.
+      const shifted = new HexPath(mesh, { firstCol: 1, firstRow: 1 });
+      const path = '0101 - 0102 - 0103 - 0104';
+      expect(shifted.simplify(path)).toBe(path);
+    });
+
+    it('does not join separate atoms of a path that leaves the map', () => {
+      const path = '0101/N - 0101, 0501, 0502, 0503';
+      expect(hexPath.simplify(path, { joinable: true })).toBe(path);
+    });
+
+    it.each([
+      '@all',
+      '',
+      '0101  0103',
+      '0101 - 0104',
+      '0101 - 0102 - 0103 exclude 0102',
+      '0101 - 0102 - 0103 include 0201',
+      '0101 - 0102 - 0103 - 0303 close',
+      '0101 - 0102 - 0103 - 0303 ~close',
+      '0101 - 0102 - 0103 - 0303 fill',
+      '0101 - 0102 - 0103 - 0303 ~fill',
+      '0101 - 2s - 0104 - 0105',
+      '0101.0 0101.1 0101.2 0101.3',
+      // Shorter by an atom, but longer to read: the spaces would become commas.
+      '0101 0103 0105 0107 0301 0303 0305 0501 0502 0503',
+    ])('returns %s as it is', (path) => {
+      expect(hexPath.simplify(path, { joinable: true })).toBe(path);
+    });
+
+    it('throws on a path that does not resolve', () => {
+      expect(() => hexPath.simplify('0101 -- 0102')).toThrow();
+    });
+
+    describe.each([
+      'flat-down',
+      'flat-up',
+      'pointy-right',
+      'pointy-left',
+    ] as const)('on a %s map', (orientation) => {
+      const grid = Hex.createRectangularGrid(30, 30, orientation, 1, 1);
+      const local = new HexPath(
+        new HexMesh(grid, { layout: { orientation, coordinates: { first: [0, 0] } } })
+      );
+      let seed = 7;
+      const random = (n: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % n;
+      };
+      /** Far enough from the edge that no walk leaves the map. */
+      const startAt = () => `1${random(10)}1${random(10)}`;
+      /** A walk of up to 12 neighboring hexes, which mostly goes straight on. */
+      const hexWalk = () => {
+        const ids = [local.resolve(startAt()).items[0]];
+        let direction = random(6);
+        for (let i = random(12); i > 0; i--) {
+          if (random(3) === 0) direction = random(6);
+          ids.push(Hex.hexId(Hex.hexNeighbor(Hex.hexFromId(ids.at(-1) ?? ''), direction)));
+        }
+        return ids;
+      };
+      const edgeWalk = () => {
+        const start = Hex.hexFromId(local.resolve(startAt()).items[0]);
+        const ids = [Hex.getCanonicalBoundaryId(start, Hex.hexNeighbor(start, 0), 0)];
+        for (let i = random(12); i > 0; i--) {
+          const next = Hex.getEdgeNeighbors(ids.at(-1) ?? '');
+          ids.push(next[random(next.length)]);
+        }
+        return ids;
+      };
+      const sameAs = (path: string, joinable: boolean) => {
+        const { segments, ...rest } = local.resolve(path);
+        return joinable ? rest : { ...rest, segments };
+      };
+
+      it.each([
+        ['hex', hexWalk],
+        ['edge', edgeWalk],
+      ] as const)('never changes what a path of %ss names', (type, walk) => {
+        let saved = 0;
+        for (let i = 0; i < 60; i++) {
+          const walks = [walk(), walk()];
+          const connected = local.serialize(walks, type);
+          const separate = local.serialize(
+            walks.flat().map((id) => [id]),
+            type
+          );
+          for (const path of [connected, separate]) {
+            for (const joinable of [false, true]) {
+              const short = local.simplify(path, { joinable });
+              expect(sameAs(short, joinable)).toEqual(sameAs(path, joinable));
+              expect(short.length).toBeLessThanOrEqual(path.length);
+              expect(local.simplify(short, { joinable })).toBe(short);
+              saved += path.length - short.length;
+            }
+          }
+        }
+        expect(saved).toBeGreaterThan(400);
+      });
+    });
+  });
 });
