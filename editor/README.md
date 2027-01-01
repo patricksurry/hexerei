@@ -22,20 +22,24 @@ The workspace packages resolve to their TypeScript sources, so nothing needs bui
   YAML and counted in the status bar. Put the cursor in a feature to highlight it on the map;
   click a hex to jump to the feature that sets it.
 - **View.** Choose a style (Watercolor, Topographic, Classic, or X-Ray / Audit), a level of
-  detail, a grid mode, and fine-tune the rest, in the **View** menu. These never change the YAML.
+  detail, a grid mode, and fine-tune the rest, in the **View** menu. Style, grid and knobs are saved
+  with the map.
 - **Files.** **File** has New, Open, Open Recent, Save, Save As, Revert, Export (SVG, PNG) and
   Examples. In Chrome and Edge, Save (Cmd/Ctrl+S) writes to the file you opened or dropped, and
   asks first if something else has changed it. Other browsers download a copy. A dot beside the
   file name marks unsaved changes.
-- **Picking up where you left off.** The draft, scan, calibration and view settings of each map are
+- **Picking up where you left off.** The draft, scan image and view settings of each map are
   kept in this browser as you work, so Back, a reload or quitting loses nothing but undo history.
-  **Open Recent** returns to other maps, saved or not. None of this is written to the YAML, and it
-  does not follow you to another browser.
-- **Reference scan.** Load (**Underlay** menu) or drop an image, then **Calibrate (2-point)**: click the center of a
-  hex on the scan and confirm its label, then do the same for a hex far away. Compare with the
-  opacity slider, the swipe curtain, or X-Ray, which flags dangling rails and rivers and unnamed
-  settlements. The arrows nudge the scan, and the calibration can be saved to or loaded from a small
-  JSON file for sharing. The scan and its calibration are never written into the map.
+  **Open Recent** returns to other maps, saved or not. This does
+  not follow you to another browser.
+- **Reference scan.** Load (**Underlay** menu) or drop an image, then **Calibrate (2-point)**: click
+  the center of a hex on the scan and confirm its label, then do the same for a hex far away.
+  Compare with the opacity slider, the swipe curtain, or X-Ray, which flags dangling rails and
+  rivers and unnamed settlements. The arrows nudge the scan.
+- **What the map remembers.** The scan's name, its two anchor hexes and the chosen style and knobs
+  are written to `extensions.hexerei` in the YAML, where they can also be edited by hand; see
+  [docs/map-extensions-design.md](docs/map-extensions-design.md). The image itself stays in this
+  browser. A map whose scan is not here says which file to load, and lines it up.
 - Drag to pan, scroll to zoom, **Fit** to see the whole map. The divider resizes or hides the
   YAML pane (arrow keys work when it has focus).
 
@@ -43,7 +47,8 @@ The workspace packages resolve to their TypeScript sources, so nothing needs bui
 
 - `src/lib/` — pure logic, tested without a browser: `diagnostics`, `calibration`,
   `calibration-flow`, `audit`, `styles`, `map-geometry`, `export-image`, `keys`, `sample-maps`,
-  `session` and `session-store` (what is kept between visits), `map-files` (files on disk).
+  `session` and `session-store` (what is kept between visits), `map-files` (files on disk),
+  `map-extension` (the `hexerei` block).
 - `src/components/` — `workspace` (one map), `yaml-editor` (CodeMirror 6), `map-stage`,
   `title-bar`, `menu` and the File, View and Underlay menus, `pane-divider`.
 - `src/hooks/` — `use-session` (the current map, autosave and file commands), and the document,

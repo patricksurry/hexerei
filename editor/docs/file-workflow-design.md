@@ -91,8 +91,7 @@ Session state belongs to one browser on one machine. Calibration JSON save/load 
 - If the browser cannot store a map, switching away from unsaved work asks first.
 - Undo history, like the selection, belongs to one map and ends on switching to another.
 
-## Follow-up
+## Superseded
 
-Whether facts about the map itself, such as the scan's name and calibration or a preferred style,
-should be saved under the format's `extensions` needs its own design. The image, drafts and
-comparison settings would stay in the browser either way.
+[map-extensions-design.md](map-extensions-design.md) moves the calibration and the map's style out of
+the session and into the YAML, and removes the calibration JSON.

@@ -9,9 +9,14 @@ do not recognize.
 
 ```yaml
 extensions:
-  hexerei_renderer:
-    style: "classic-wargame"
-    hex_size_px: 48
+  hexerei:                 # an editor's scan and style hints
+    underlay:
+      image: ../scans/my-map.jpg   # relative to this file
+      anchors:                     # hex center -> [x, y] pixel on the scan
+        "0101": [212, 318]
+        "3010": [3071, 2190]
+    style:
+      pack: classic
   my_game_engine:
     fog_of_war: true
     turn_limit: 12

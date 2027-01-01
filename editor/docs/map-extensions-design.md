@@ -1,6 +1,6 @@
 # Map Extensions: Underlay Calibration and Style in the YAML
 
-**Status:** Draft for approval, 2027-01-01
+**Status:** Approved 2027-01-01
 **Package:** `editor/`, with an example in `rfc/`
 **Related:** [file-workflow-design.md](file-workflow-design.md), [RFC Extensibility](../../rfc/src/09-extensibility.md)
 

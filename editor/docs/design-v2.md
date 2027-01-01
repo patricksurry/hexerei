@@ -16,7 +16,7 @@ Editor v2 flips the model—inspired by **Mermaid Live**, **GeoJSON.io**, and **
 1. **HexMap-format-forward:** The `.hexmap.yaml` text document is a **first-class live pane** alongside the rendered map. Every visual edit directly mutates the YAML AST (preserving comments and formatting via `HexMapDocument` + `HexPath.resolve() -> modify -> serialize()`), and every YAML edit re-renders the map in ~20–45 ms.
 2. **Renderer-native:** Uses `@hexmap/renderer` directly (not a separate ad-hoc Canvas 2D draw loop), so you author and inspect maps in **Watercolor**, **Topographic**, **Classic**, or a high-contrast **Wireframe / X-Ray** drafting mode.
 3. **Reference image underlay & comparison:** Drop any scanned map image underneath the HexMap, lock the grid in 10 seconds with 2-point calibration, and compare side-by-side via opacity, swipe curtain, or X-Ray mode—making it effortless to trace new maps or fix extraction gaps (hanging rails, missing rivers, misaligned swamps) without a brittle CV pipeline.
-4. **Strict Format vs. StylePack separation:** `.hexmap.yaml` stays 100% semantic and portable. StylePacks, live rendering knobs, and underlay image calibration live purely in editor/session state—never leaking into the map file.
+4. **Strict Format vs. StylePack separation:** `.hexmap.yaml` stays 100% semantic and portable. Terrain never says how it is drawn. The scan's calibration and the preferred style are hints under `extensions.hexerei` that any tool may ignore ([map-extensions-design.md](map-extensions-design.md)).
 
 ---
 
@@ -74,8 +74,7 @@ Designed specifically for **tracing new maps** and **auditing/fixing VLM-extract
 
 ### 4.1 Loading & Persistence
 - Drag-and-drop (or file picker) any local `.jpg`/`.png`/`.webp` scan onto the map stage.
-- Stored purely in browser session / IndexedDB (one record per open map; see [file-workflow-design.md](file-workflow-design.md))—**never written into `.hexmap.yaml`**.
-- Optional export/import of a tiny sidecar calibration JSON (`{ imageName, scale, offsetX, offsetY, rotationDeg }`) if the user wants to share/keep calibration alongside a scan.
+- Stored purely in browser session / IndexedDB (one record per open map; see [file-workflow-design.md](file-workflow-design.md))—the image is **never written into `.hexmap.yaml`**; its name and calibration are ([map-extensions-design.md](map-extensions-design.md)).
 
 ### 4.2 Two-Point Interactive Grid Calibration
 No manual pixel math required:
@@ -156,7 +155,7 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
   - Knobs: region noise, path relaxation, river meander, seed, and grid mode; switching style resets them to that style's defaults.
 
 ### Phase 3.4 progress (underlay & comparison, built alongside 3.2)
-- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, sidecar JSON save/load (`{ imageName, scale, offsetX, offsetY, rotationDeg }`), and Opacity / Swipe / X-Ray compare modes.
+- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center kept in the YAML, and Opacity / Swipe / X-Ray compare modes.
 - Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
 - Done: the scan and its calibration persist in IndexedDB ([file-workflow-design.md](file-workflow-design.md)).
 - Open: flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).
