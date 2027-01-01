@@ -468,7 +468,8 @@ button.is-active {
 
 /* --- Calibration prompt and status --------------------------------------- */
 
-.label-prompt {
+.calibration-prompt {
+  border: 0;
   position: absolute;
   top: 0.75rem;
   left: 50%;
@@ -484,13 +485,15 @@ button.is-active {
   border-radius: 3px;
 }
 
-.label-prompt label {
+.calibration-prompt form,
+.calibration-prompt label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
 }
 
-.label-prompt input {
+.calibration-prompt input {
   width: 6rem;
   font: 14px var(--font-code);
   padding: 0.2rem 0.4rem;

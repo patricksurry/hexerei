@@ -13,9 +13,10 @@ import { editModeOf } from '../lib/keys';
 import {
   type FeatureHighlight,
   fitView,
-  hexAtPoint,
+  focusView,
   panView,
   parseViewBox,
+  type ScanFocus,
   type Size,
   type StageView,
   stageToWorld,
@@ -39,18 +40,22 @@ export interface MapStageProps {
   underlay?: Underlay;
   /** Opacity of the map over the scan, 0..1. */
   opacity: number;
-  /** While calibrating, clicks pick points on the scan instead of hexes. */
+  /** While calibrating, only the scan is shown, and clicks pick points on it. */
   calibrating: boolean;
+  /** The corner of the scan to look at, instead of the whole map. */
+  focus?: ScanFocus;
   /** World positions of the calibration anchors chosen so far. */
   calibrationMarks: Point[];
   /** The world point under the pointer, or undefined when it leaves the stage. */
   onHover: (world: Point | undefined) => void;
   /** A click on the map, with the edit its modifier keys ask for, if any. */
   onMapClick: (world: Point, mode: AtomEditMode | undefined) => void;
-  onScanClick: (world: Point, hexLabel: string | undefined) => void;
+  onScanClick: (world: Point) => void;
   onScaleChange: (scale: number) => void;
   /** The natural size of the scan, once it has loaded. */
   onUnderlayLoad?: (size: Size) => void;
+  /** The scan is not an image that the browser can show. */
+  onUnderlayError?: () => void;
   /** Controls to show beside the zoom buttons. */
   toolbar?: ReactNode;
 }
@@ -152,7 +157,7 @@ function useStageView(stage: RefObject<HTMLDivElement | null>, sheet: WorldRect)
 
 /** The live map, with an optional reference scan beneath it and the selection above it. */
 export function MapStage(props: MapStageProps) {
-  const { svg, graph, highlight, underlay, opacity, calibrating } = props;
+  const { svg, graph, highlight, underlay, opacity, calibrating, focus } = props;
   const stage = useRef<HTMLDivElement>(null);
   const svgHost = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
@@ -168,7 +173,15 @@ export function MapStage(props: MapStageProps) {
     setSheetKey(nextKey);
     setSheet(nextSheet);
   }
-  useEffect(fit, [fit]);
+  useEffect(() => {
+    const element = stage.current;
+    if (!(element && focus)) {
+      fit();
+      return;
+    }
+    const size = { width: element.clientWidth, height: element.clientHeight };
+    setView(focusView(sheet, size, focus));
+  }, [fit, focus, setView, sheet]);
   useEffect(() => onScaleChange(view.scale), [view.scale, onScaleChange]);
 
   useEffect(() => {
@@ -206,7 +219,7 @@ export function MapStage(props: MapStageProps) {
     press.current = null;
     if (!pressed || pressed.moved) return;
     const world = worldAt(event);
-    if (calibrating) props.onScanClick(world, hexAtPoint(graph, world)?.label);
+    if (calibrating) props.onScanClick(world);
     else props.onMapClick(world, editModeOf(event));
   };
 
@@ -217,7 +230,7 @@ export function MapStage(props: MapStageProps) {
     width,
     height,
   };
-  const mapLayerStyle = underlay && { opacity };
+  const mapLayerStyle = underlay && { opacity: calibrating ? 1 : opacity };
   const markRadius = graph.hexSize * 0.25;
 
   return (
@@ -241,6 +254,7 @@ export function MapStage(props: MapStageProps) {
                 const { naturalWidth, naturalHeight } = event.currentTarget;
                 props.onUnderlayLoad?.({ width: naturalWidth, height: naturalHeight });
               }}
+              onError={() => props.onUnderlayError?.()}
               style={{
                 transform: `translate(${-sheet.minX}px, ${-sheet.minY}px) ${toCssMatrix(underlay.transform)}`,
               }}
@@ -250,7 +264,11 @@ export function MapStage(props: MapStageProps) {
       )}
       <div className="layer map-layer" style={mapLayerStyle}>
         <div className="world" style={worldStyle}>
-          <div className="map-svg" ref={svgHost} />
+          <div
+            className="map-svg"
+            ref={svgHost}
+            style={{ visibility: calibrating ? 'hidden' : undefined }}
+          />
           <svg
             className="overlay"
             viewBox={`${sheet.minX} ${sheet.minY} ${width} ${height}`}
@@ -258,8 +276,8 @@ export function MapStage(props: MapStageProps) {
             height={height}
             aria-hidden="true"
           >
-            {props.loudLabels && <LoudLabels graph={graph} />}
-            <SelectionHalo highlight={highlight} radius={graph.hexSize * 0.16} />
+            {props.loudLabels && !calibrating && <LoudLabels graph={graph} />}
+            {!calibrating && <SelectionHalo highlight={highlight} radius={graph.hexSize * 0.16} />}
             <g className="calibration-marks">
               {props.calibrationMarks.map(({ x, y }) => (
                 <circle key={`${x},${y}`} cx={x} cy={y} r={markRadius} />
@@ -270,7 +288,7 @@ export function MapStage(props: MapStageProps) {
       </div>
       {/* Presses here are not clicks on the map. */}
       <div className="stage-controls" onPointerDown={(event) => event.stopPropagation()}>
-        {props.toolbar}
+        {!calibrating && props.toolbar}
         <button
           type="button"
           aria-label="Zoom in"

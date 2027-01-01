@@ -28,6 +28,10 @@ export interface Size {
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
 
+function clampScale(scale: number): number {
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+}
+
 /** The world rectangle of a rendered SVG, from its viewBox. */
 export function parseViewBox(svg: string): WorldRect | undefined {
   const match = /viewBox="([^"]+)"/.exec(svg);
@@ -50,9 +54,34 @@ export function fitView(sheet: WorldRect, stage: Size, margin = 16): StageView {
   };
 }
 
+/** A corner of the scan to look at closely. */
+export interface ScanFocus {
+  corner: 'top-left' | 'bottom-right';
+  /** Where that corner is, in world units. */
+  at: Point;
+  /** How much of the world to show across the stage. */
+  width: number;
+}
+
+/** Puts a corner of the scan in the same corner of the stage. */
+export function focusView(
+  sheet: WorldRect,
+  stage: Size,
+  { corner, at, width }: ScanFocus,
+  margin = 16
+): StageView {
+  const scale = clampScale(stage.width / width);
+  const isStart = corner === 'top-left';
+  return {
+    scale,
+    x: (isStart ? margin : stage.width - margin) - (at.x - sheet.minX) * scale,
+    y: (isStart ? margin : stage.height - margin) - (at.y - sheet.minY) * scale,
+  };
+}
+
 /** Zooms by a factor, keeping the world point under `anchor` (in stage pixels) in place. */
 export function zoomView(view: StageView, anchor: Point, factor: number): StageView {
-  const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor));
+  const scale = clampScale(view.scale * factor);
   const applied = scale / view.scale;
   return {
     scale,
@@ -75,6 +104,13 @@ export function stageToWorld(view: StageView, sheet: WorldRect, p: Point): Point
 export function hexAtPoint(graph: RenderGraph, p: Point): RenderHexCell | undefined {
   const id = Hex.hexId(Hex.pixelToHex(p, graph.hexSize, graph.orientation));
   return graph.hexes.find((hex) => hex.id === id);
+}
+
+/** The hex of the map whose center is closest to a point, which may be off the map. */
+export function hexNearest(graph: RenderGraph, p: Point): RenderHexCell | undefined {
+  const distance = ({ center }: RenderHexCell) => Math.hypot(center.x - p.x, center.y - p.y);
+  const [first, ...rest] = graph.hexes;
+  return rest.reduce((best, hex) => (distance(hex) < distance(best) ? hex : best), first);
 }
 
 /** In canvas hit-testing's space, where a hex has a radius of 1, and stage = world. */

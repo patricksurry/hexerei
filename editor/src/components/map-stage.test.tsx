@@ -2,7 +2,14 @@ import { MapModel } from '@hexmap/canvas';
 import { buildRenderGraph, renderSvg } from '@hexmap/renderer';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { featureHighlight, fitView, parseViewBox } from '../lib/map-geometry';
+import {
+  featureHighlight,
+  fitView,
+  focusView,
+  parseViewBox,
+  type ScanFocus,
+  type StageView,
+} from '../lib/map-geometry';
 import { MapStage, type MapStageProps } from './map-stage';
 
 const MAP = `hexmap: "1.0"
@@ -202,15 +209,64 @@ describe('MapStage', () => {
       expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('0.4');
     });
 
-    it('sends clicks to the calibration while calibrating', () => {
-      const { stage, onScanClick, onMapClick } = setup({ underlay, calibrating: true });
-      const center = hex0303?.center ?? { x: 0, y: 0 };
-      click(stage, onStage(center));
-      expect(onMapClick).not.toHaveBeenCalled();
-      const [world, label] = onScanClick.mock.calls[0];
-      expect(world.x).toBeCloseTo(center.x, 6);
-      expect(world.y).toBeCloseTo(center.y, 6);
-      expect(label).toBe('0303');
+    it('reports an image that cannot be shown', () => {
+      const onUnderlayError = vi.fn();
+      const { stage } = setup({ underlay, onUnderlayError });
+      fireEvent.error(stage.querySelector('img') as HTMLImageElement);
+      expect(onUnderlayError).toHaveBeenCalled();
+    });
+
+    describe('while calibrating', () => {
+      const calibrating = { underlay, calibrating: true };
+
+      it('sends clicks to the calibration', () => {
+        const { stage, onScanClick, onMapClick } = setup(calibrating);
+        const center = hex0303?.center ?? { x: 0, y: 0 };
+        click(stage, onStage(center));
+        expect(onMapClick).not.toHaveBeenCalled();
+        const [world] = onScanClick.mock.calls[0];
+        expect(world.x).toBeCloseTo(center.x, 6);
+        expect(world.y).toBeCloseTo(center.y, 6);
+      });
+
+      it('shows the scan and the marks on it, and nothing of the map', () => {
+        const { stage, rerender, props } = setup({
+          ...calibrating,
+          highlight: featureHighlight(graph, model.features[0]),
+          loudLabels: true,
+          opacity: 0.1,
+          calibrationMarks: [{ x: 1, y: 2 }],
+          toolbar: <button type="button">Tool</button>,
+        });
+        const svgHost = () => stage.querySelector('.map-svg');
+        expect(svgHost()).not.toBeVisible();
+        expect(stage.querySelector('.feature-highlight, .loud-labels')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Tool' })).toBeNull();
+        expect(stage.querySelector('.calibration-marks circle')).toBeVisible();
+        expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('1');
+        rerender(<MapStage {...props} calibrating={false} />);
+        expect(svgHost()).toBeVisible();
+        expect(svgHost()?.querySelector('title')?.textContent).toBe('Stage Test');
+      });
+
+      it('looks at a corner of the scan until panned, then fits the map again', () => {
+        const focus: ScanFocus = { corner: 'top-left', at: { x: 5, y: 6 }, width: 100 };
+        const { stage, world, rerender, props } = setup({ ...calibrating, focus });
+        const viewOf = (view: StageView) =>
+          `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+        expect(world()).toBe(viewOf(focusView(sheet, STAGE, focus)));
+        fireEvent.pointerDown(stage, { clientX: 100, clientY: 100, button: 0 });
+        fireEvent.pointerMove(stage, { clientX: 150, clientY: 120, buttons: 1 });
+        fireEvent.pointerUp(stage, { clientX: 150, clientY: 120 });
+        const panned = world();
+        rerender(<MapStage {...props} calibrationMarks={[{ x: 1, y: 2 }]} />);
+        expect(world()).toBe(panned);
+        const next: ScanFocus = { ...focus, corner: 'bottom-right' };
+        rerender(<MapStage {...props} focus={next} />);
+        expect(world()).toBe(viewOf(focusView(sheet, STAGE, next)));
+        rerender(<MapStage {...props} focus={undefined} calibrating={false} />);
+        expect(world()).toBe(viewOf(fitView(sheet, STAGE)));
+      });
     });
   });
 });

@@ -14,6 +14,12 @@ const OpenMenu = createContext<{
   setOpen: (label: string | undefined) => void;
 }>({ open: undefined, setOpen: () => undefined });
 
+/** Closes the menu that the component is in, if it is in one. */
+export function useCloseMenu(): () => void {
+  const { setOpen } = useContext(OpenMenu);
+  return () => setOpen(undefined);
+}
+
 /** Holds menus, of which one is open at a time; a press elsewhere or Escape closes it. */
 export function MenuBar({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<string>();
@@ -75,14 +81,14 @@ export function MenuItem(props: {
   disabled?: boolean;
   onSelect: () => void;
 }) {
-  const { setOpen } = useContext(OpenMenu);
+  const close = useCloseMenu();
   return (
     <button
       type="button"
       className="menu-item"
       disabled={props.disabled}
       onClick={() => {
-        setOpen(undefined);
+        close();
         props.onSelect();
       }}
     >

@@ -1,15 +1,20 @@
 import { type ChangeEvent, type ReactNode, useEffect, useId, useRef } from 'react';
+import { useCloseMenu } from './menu';
 
-/** A button that picks a file. */
+/** A button that picks a file, and then closes its menu. */
 export function FileButton(props: {
   label: string;
   accept: string;
   disabled?: boolean;
   onFile: (file: File) => void;
 }) {
+  const closeMenu = useCloseMenu();
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) props.onFile(file);
+    if (file) {
+      closeMenu();
+      props.onFile(file);
+    }
     event.target.value = '';
   };
   return (

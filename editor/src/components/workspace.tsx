@@ -1,13 +1,5 @@
 import { type BuiltInStyleId, buildRenderGraph, renderSvg } from '@hexmap/renderer';
-import {
-  type CSSProperties,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDebouncedValue } from '../hooks/use-debounced-value';
 import { useFileShortcuts } from '../hooks/use-file-shortcuts';
 import { useHexmapDocument } from '../hooks/use-hexmap-document';
@@ -15,7 +7,6 @@ import { useMapEditing } from '../hooks/use-map-editing';
 import { useMapExtension } from '../hooks/use-map-extension';
 import type { SessionApi, SessionChange } from '../hooks/use-session';
 import { useUnderlay } from '../hooks/use-underlay';
-import type { CalibrationFlow } from '../lib/calibration-flow';
 import type { HexmapDiagnostic } from '../lib/diagnostics';
 import { svgToPng } from '../lib/export-image';
 import { isTypingTarget } from '../lib/keys';
@@ -32,6 +23,7 @@ import {
 } from '../lib/styles';
 import { simplifyPaths } from '../lib/yaml-mutations';
 import { downloadFile } from '../utils/download';
+import { CalibrationPrompt } from './calibration-prompt';
 import { FileButton } from './controls';
 import { EditMenu } from './edit-menu';
 import { FileMenu } from './file-menu';
@@ -62,20 +54,11 @@ function diagnosticSummary(diagnostics: readonly HexmapDiagnostic[]): string {
     .join(', ');
 }
 
-function calibrationHint(flow: CalibrationFlow): string | undefined {
-  if (flow.step !== 'click') return undefined;
-  const step = flow.first
-    ? 'Step 2/2: Click a second labeled hex near the opposite corner'
-    : 'Step 1/2: Click any clearly labeled hex near one corner of the scan';
-  return `${flow.error ? `${flow.error}. ` : ''}${step}`;
-}
-
 function statusItems(parts: {
   hover?: string;
   selected?: number;
   ms: number;
   diagnostics: readonly HexmapDiagnostic[];
-  flow: CalibrationFlow;
   message?: string;
 }): string[] {
   return [
@@ -83,39 +66,8 @@ function statusItems(parts: {
     parts.selected !== undefined && `Feature ${parts.selected}`,
     `${parts.ms} ms`,
     diagnosticSummary(parts.diagnostics),
-    calibrationHint(parts.flow) ?? parts.message,
+    parts.message,
   ].filter((item): item is string => typeof item === 'string' && item.length > 0);
-}
-
-function LabelPrompt(props: {
-  flow: Extract<CalibrationFlow, { step: 'label' }>;
-  onConfirm: (label: string) => void;
-  onCancel: () => void;
-}) {
-  const { flow } = props;
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    props.onConfirm(String(new FormData(event.currentTarget).get('label') ?? ''));
-  };
-  return (
-    <form className="label-prompt" aria-label="Hex label" onSubmit={onSubmit}>
-      <label>
-        {flow.first ? 'Step 2/2 · its label' : 'Step 1/2 · its label'}
-        <input
-          key={`${flow.image.x},${flow.image.y}`}
-          name="label"
-          defaultValue={flow.suggestedLabel}
-          // The prompt opens on the user's click, so its label is ready to retype.
-          ref={(input) => input?.select()}
-        />
-      </label>
-      <button type="submit">Confirm</button>
-      <button type="button" onClick={props.onCancel}>
-        Cancel
-      </button>
-      {flow.error && <p className="prompt-error">{flow.error}</p>}
-    </form>
-  );
 }
 
 /** Opens images dropped anywhere on the window as the underlay, and other files as YAML. */
@@ -256,7 +208,11 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     setMessage,
   });
   const { selected } = editing;
-  useStageKeys(editing.clearSelection, () => setLoudLabels((on) => !on));
+  const { flow } = underlay;
+  const calibrating = flow.step !== 'off';
+  useStageKeys(calibrating ? underlay.cancel : editing.clearSelection, () =>
+    setLoudLabels((on) => !on)
+  );
   useFileShortcuts((command) => {
     if (command === 'open') api.open();
     else if (command === 'save') api.save();
@@ -283,13 +239,11 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
       .catch((error: unknown) => setMessage(`PNG export failed: ${String(error)}`));
   };
 
-  const { flow } = underlay;
   const status = statusItems({
-    hover: editing.hover,
+    hover: calibrating ? undefined : editing.hover,
     selected,
     ms,
     diagnostics: analysis.diagnostics,
-    flow,
     message,
   });
 
@@ -323,7 +277,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           canClear={underlay.hasScan || underlay.missing !== undefined}
           calibrated={underlay.calibrated}
           onLoadImage={underlay.load}
-          onCalibrate={underlay.toggleCalibration}
+          onCalibrate={underlay.calibrate}
           onClear={underlay.clear}
           onNudge={underlay.nudge}
           editable={editable}
@@ -359,13 +313,15 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
               loudLabels={loudLabels}
               underlay={underlay.underlay}
               opacity={opacity}
-              calibrating={flow.step !== 'off'}
+              calibrating={calibrating}
+              focus={underlay.focus}
               calibrationMarks={underlay.marks}
               onHover={editing.setHoverPoint}
               onMapClick={editing.onMapClick}
               onScanClick={underlay.scanClick}
               onScaleChange={setStageScale}
               onUnderlayLoad={underlay.onImageLoad}
+              onUnderlayError={underlay.onImageError}
               toolbar={
                 <StageToolbar
                   opacity={underlay.underlay && opacity}
@@ -380,7 +336,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           ) : (
             <p className="empty-stage">Fix the errors in the YAML to see the map.</p>
           )}
-          {graph && flow.step === 'off' && (
+          {graph && !calibrating && (
             <StagePills
               selected={selected}
               pick={editing.pick}
@@ -402,8 +358,12 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
               </div>
             </div>
           )}
-          {flow.step === 'label' && (
-            <LabelPrompt flow={flow} onConfirm={underlay.confirm} onCancel={underlay.cancel} />
+          {graph && flow.step !== 'off' && (
+            <CalibrationPrompt
+              flow={flow}
+              onConfirm={underlay.confirm}
+              onCancel={underlay.cancel}
+            />
           )}
           <footer className="status-bar" role="status" aria-label="Map status">
             {status.map((item) => (

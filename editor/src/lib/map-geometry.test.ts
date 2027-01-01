@@ -7,7 +7,9 @@ import {
   featureHighlight,
   featuresAt,
   fitView,
+  focusView,
   hexAtPoint,
+  hexNearest,
   panView,
   parseViewBox,
   pickAt,
@@ -74,6 +76,18 @@ describe('view transforms', () => {
     expect(stageToWorld(view, sheet, { x: 810, y: 700 })).toEqual({ x: 300, y: 150 });
   });
 
+  it('show one corner of the scan, a given width across', () => {
+    const stage = { width: 800, height: 600 };
+    const at = { x: 50, y: 20 };
+    const topLeft = focusView(sheet, stage, { corner: 'top-left', at, width: 200 }, 10);
+    expect(topLeft.scale).toBe(4);
+    expect(stageToWorld(topLeft, sheet, { x: 10, y: 10 })).toEqual(at);
+    const bottomRight = focusView(sheet, stage, { corner: 'bottom-right', at, width: 200 }, 10);
+    expect(bottomRight.scale).toBe(4);
+    expect(stageToWorld(bottomRight, sheet, { x: 790, y: 590 })).toEqual(at);
+    expect(focusView(sheet, stage, { corner: 'top-left', at, width: 1e-6 }).scale).toBe(40);
+  });
+
   it('zoom about the cursor, which stays over the same spot', () => {
     const view = fitView(sheet, { width: 820, height: 1000 }, 10);
     const cursor = { x: 333, y: 444 };
@@ -93,6 +107,14 @@ describe('view transforms', () => {
 
   it('pan by screen pixels', () => {
     expect(panView({ scale: 2, x: 5, y: 6 }, 10, -4)).toEqual({ scale: 2, x: 15, y: 2 });
+  });
+});
+
+describe('hexNearest', () => {
+  it('finds the hex closest to a point, which may be off the map', () => {
+    const { minX, minY, maxX, maxY } = graph.bounds;
+    expect(hexNearest(graph, { x: minX, y: minY })?.label).toBe('0101');
+    expect(hexNearest(graph, { x: maxX + 99, y: maxY + 99 })?.label).toBe('0505');
   });
 });
 

@@ -66,6 +66,7 @@ function cursorLineText(): string {
 
 const yamlText = () => editorView().state.doc.toString();
 const modePill = () => screen.getByRole('group', { name: 'Editing' });
+const modePills = () => screen.queryByRole('group', { name: 'Editing' });
 const featuresPill = () => screen.queryByRole('group', { name: 'Features here' });
 
 function midpointOf(a: { x: number; y: number }, b: { x: number; y: number }) {
@@ -689,6 +690,112 @@ features:
       fireEvent.change(screen.getByLabelText('Load Image…'), { target: { files: [file] } });
     }
 
+    const calibration = () => screen.queryByRole('group', { name: 'Calibration' });
+    const mapSvg = () => stage().querySelector('.map-svg');
+    const scan = () => stage().querySelector('.underlay-layer img') as HTMLImageElement;
+
+    /** Clicks a hex where the fitted map has it, and accepts or retypes the label suggested. */
+    function clickScan(label: string, suggestion: string) {
+      const at = hexOnStage(label);
+      fireEvent.pointerDown(stage(), { ...at, button: 0 });
+      fireEvent.pointerUp(stage(), at);
+      const prompt = screen.getByRole('form', { name: 'Hex label' });
+      const input = within(prompt).getByRole('textbox');
+      expect(input).toHaveValue(suggestion);
+      fireEvent.change(input, { target: { value: label } });
+      fireEvent.submit(prompt);
+    }
+
+    it('starts calibrating with only the scan in view, suggesting the corner hexes', async () => {
+      await openApp();
+      clickHex('2703');
+      loadScan();
+      expect(mapSvg()).not.toBeVisible();
+      expect(modePills()).toBeNull();
+      // 1802 is where the click is, but not what the scan, which is not lined up, shows there.
+      clickScan('1802', '1701');
+      expect(calibration()).toHaveTextContent('Step 2/2');
+      // The menu the scan was picked from no longer covers it.
+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+      clickScan('2909', '3010');
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
+      expect(yamlText()).toMatch(/"1802": \[.*\n\s*"2909": \[/);
+    });
+
+    it('looks at the top left of the scan, then the bottom right, then the whole map', async () => {
+      await openApp();
+      const view = () =>
+        stage().querySelector<HTMLElement>('.underlay-layer .world')?.style.transform ?? '';
+      const fitted = stage().querySelector<HTMLElement>('.map-layer .world')?.style.transform;
+      loadScan();
+      vi.spyOn(scan(), 'naturalWidth', 'get').mockReturnValue(1000);
+      vi.spyOn(scan(), 'naturalHeight', 'get').mockReturnValue(700);
+      fireEvent.load(scan());
+      const first = view();
+      const scale = Number(/scale\((.+)\)/.exec(first)?.[1]);
+      const mapWidth = bfmGraph.bounds.maxX - bfmGraph.bounds.minX;
+      expect(scale).toBeCloseTo(STAGE.width / (mapWidth / 3), 6);
+      const click = (clientX: number, clientY: number) => {
+        fireEvent.pointerDown(stage(), { clientX, clientY, button: 0 });
+        fireEvent.pointerUp(stage(), { clientX, clientY });
+        // Waiting for the label does not move the view.
+        fireEvent.submit(screen.getByRole('form', { name: 'Hex label' }));
+      };
+      click(100, 100);
+      const second = view();
+      expect(second).not.toBe(first);
+      expect(second).toContain(`scale(${scale})`);
+      click(900, 700);
+      expect(view()).toBe(fitted);
+    });
+
+    it('does not calibrate a scan that the YAML has anchors for', async () => {
+      await openApp();
+      type(CALIBRATED);
+      loadScan();
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
+      choose('Underlay', 'Calibrate (2-point)');
+      expect(calibration()).not.toBeNull();
+    });
+
+    it.each([
+      ['Escape', () => fireEvent.keyDown(document.body, { key: 'Escape' })],
+      ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ])('stops calibrating with %s, before or after the first click', async (_, stop) => {
+      await openApp();
+      loadScan();
+      stop();
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
+      choose('Underlay', 'Calibrate (2-point)');
+      clickScan('1802', '1701');
+      stop();
+      expect(calibration()).toBeNull();
+      expect(yamlText()).not.toContain('anchors');
+      expect(scan()).toBeInTheDocument();
+    });
+
+    it('goes back to the map when loading the scan is undone', async () => {
+      await openApp();
+      type(CALIBRATED);
+      loadScan('other.jpg');
+      expect(calibration()).not.toBeNull();
+      act(() => void undo(editorView()));
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
+    });
+
+    it('gives up on an image the browser cannot show', async () => {
+      await openApp();
+      loadScan('scan.heic');
+      fireEvent.error(scan());
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
+      expect(statusBar()).toHaveTextContent('This browser cannot show scan.heic');
+    });
+
     it('loads under the map, and clears', async () => {
       await openApp();
       loadScan();
@@ -702,8 +809,7 @@ features:
     it('calibrates from two hexes', async () => {
       await openApp();
       loadScan();
-      choose('Underlay', 'Calibrate (2-point)');
-      expect(statusBar()).toHaveTextContent(
+      expect(calibration()).toHaveTextContent(
         'Step 1/2: Click any clearly labeled hex near one corner of the scan'
       );
 
@@ -785,7 +891,6 @@ features:
     it('does not calibrate into broken YAML', async () => {
       await openApp();
       loadScan();
-      choose('Underlay', 'Calibrate (2-point)');
       const confirmHex = (label: string) => {
         const at = hexOnStage(label);
         fireEvent.pointerDown(stage(), { ...at, button: 0 });
@@ -814,7 +919,6 @@ features:
     it('rejects a label that is not on the map', async () => {
       await openApp();
       loadScan();
-      choose('Underlay', 'Calibrate (2-point)');
       const at = hexOnStage('2909');
       fireEvent.pointerDown(stage(), { ...at, button: 0 });
       fireEvent.pointerUp(stage(), at);
