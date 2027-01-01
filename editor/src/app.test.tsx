@@ -1,3 +1,4 @@
+import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { MapModel } from '@hexmap/canvas';
 import { buildRenderGraph } from '@hexmap/renderer';
@@ -6,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 import { fitView, parseViewBox } from './lib/map-geometry';
 import { SAMPLE_MAPS } from './lib/sample-maps';
+import { createMemorySessionStore } from './lib/session-store';
+import { type FakeFile, fakeFileHandle } from './test-utils/fake-file-handle';
 import * as download from './utils/download';
 
 const STAGE = { width: 1000, height: 800 };
@@ -75,6 +78,37 @@ function type(text: string) {
   });
 }
 
+/** Starts the editor and waits for its map. */
+async function openApp(store = createMemorySessionStore()) {
+  const view = render(<App store={store} />);
+  await screen.findByTestId('map-stage');
+  return { ...view, store };
+}
+
+function dropFile(file: File, handle?: FileSystemFileHandle) {
+  const event = new Event('drop', { bubbles: true, cancelable: true });
+  const item = {
+    kind: 'file',
+    getAsFile: () => file,
+    ...(handle && { getAsFileSystemHandle: async () => handle }),
+  };
+  Object.defineProperty(event, 'dataTransfer', { value: { items: [item] } });
+  act(() => {
+    document.dispatchEvent(event);
+  });
+  return event;
+}
+
+const TINY_YAML = 'hexmap: "1.0"\nlayout:\n  orientation: flat-down\n  all: "0101 - 0303 fill"\n';
+
+/** Drops a small map whose file can be saved in place. */
+async function openTinyFile(): Promise<FakeFile> {
+  const { handle, file } = fakeFileHandle('tiny.hexmap.yaml', TINY_YAML);
+  dropFile(new File([TINY_YAML], 'tiny.hexmap.yaml'), handle);
+  await waitFor(() => expect(yamlText()).toBe(TINY_YAML));
+  return file;
+}
+
 describe('App', () => {
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(STAGE.width);
@@ -83,25 +117,26 @@ describe('App', () => {
     URL.revokeObjectURL = vi.fn();
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('opens Battle for Moscow beside its YAML', () => {
-    render(<App />);
+  it('opens Battle for Moscow beside its YAML', async () => {
+    await openApp();
     expect(svgTitle()).toBe('Battle for Moscow');
     expect(editorView().state.doc.toString()).toContain('id: battle-for-moscow');
     expect(statusBar()).toHaveTextContent(/\d+ ms/);
   });
 
-  it('switches between the sample maps', () => {
-    render(<App />);
+  it('switches between the sample maps', async () => {
+    await openApp();
     fireEvent.change(select('Map'), { target: { value: 'russian-campaign' } });
-    expect(svgTitle()).toBe('The Russian Campaign');
+    await waitFor(() => expect(svgTitle()).toBe('The Russian Campaign'));
     expect(editorView().state.doc.toString()).toContain('russian-campaign');
   });
 
-  it('offers every style, detail level and grid mode', () => {
-    render(<App />);
+  it('offers every style, detail level and grid mode', async () => {
+    await openApp();
     const options = (name: string) => [...select(name).options].map((o) => o.text);
     expect(options('Style')).toEqual([
       'Watercolor & Ink',
@@ -113,15 +148,15 @@ describe('App', () => {
     expect(options('Grid')).toEqual(['full', 'ticks', 'dots', 'none']);
   });
 
-  it('renders the audit layer in the X-Ray style', () => {
-    render(<App />);
+  it('renders the audit layer in the X-Ray style', async () => {
+    await openApp();
     fireEvent.change(select('Style'), { target: { value: 'xray' } });
     expect(stage().querySelector('[data-plugin="audit"]')).not.toBeNull();
     expect(select('Grid').value).toBe('full');
   });
 
-  it('re-renders when a knob changes', () => {
-    render(<App />);
+  it('re-renders when a knob changes', async () => {
+    await openApp();
     const before = stage().querySelector('.map-svg')?.innerHTML;
     fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '4242' } });
     expect(stage().querySelector('.map-svg')?.innerHTML).not.toBe(before);
@@ -132,14 +167,14 @@ describe('App', () => {
   });
 
   it('reports YAML problems and keeps showing the last good map', async () => {
-    render(<App />);
+    await openApp();
     type('hexmap: "1.0"\nlayout:\n  label: XXYY\n');
     await waitFor(() => expect(statusBar()).toHaveTextContent('2 errors'));
     expect(svgTitle()).toBe('Battle for Moscow');
   });
 
   it('highlights the feature under the YAML cursor', async () => {
-    render(<App />);
+    await openApp();
     const view = editorView();
     const line = view.state.doc.toString().split('\n').indexOf('    label: "Moscow"') + 1;
     expect(line).toBeGreaterThan(0);
@@ -147,22 +182,22 @@ describe('App', () => {
     await waitFor(() => expect(stage().querySelector('.feature-highlight path')).not.toBeNull());
   });
 
-  it('jumps the YAML cursor to the feature of a clicked hex', () => {
-    render(<App />);
+  it('jumps the YAML cursor to the feature of a clicked hex', async () => {
+    await openApp();
     clickHex('2703');
     expect(cursorLineText()).toMatch(/^\s*- at: /);
     expect(statusBar()).toHaveTextContent(/Feature \d+/);
   });
 
-  it('shows the hex under the pointer', () => {
-    render(<App />);
+  it('shows the hex under the pointer', async () => {
+    await openApp();
     fireEvent.pointerMove(stage(), hexOnStage('2909'));
     expect(statusBar()).toHaveTextContent('2909');
   });
 
   describe('selection', () => {
-    it('cycles through the features of a hex, and jumps to one chosen from the pill', () => {
-      render(<App />);
+    it('cycles through the features of a hex, and jumps to one chosen from the pill', async () => {
+      await openApp();
       clickHex('2703');
       // Moscow is a rail hub: eight railroads run into the major city.
       expect(featuresPill()).toHaveTextContent(/^1\/9:(railroad){8}major_city$/);
@@ -176,8 +211,8 @@ describe('App', () => {
       expect(modePill()).toHaveTextContent(/Editing #\d+ \(major_city\)/);
     });
 
-    it('ignores the @all base: a click on a bare hex clears the selection', () => {
-      render(<App />);
+    it('ignores the @all base: a click on a bare hex clears the selection', async () => {
+      await openApp();
       clickHex('2703');
       expect(statusBar()).toHaveTextContent(/Feature \d+/);
       clickHex('2909');
@@ -186,8 +221,8 @@ describe('App', () => {
       expect(modePill()).toHaveTextContent(/(Cmd|Ctrl)\+click any hex to start a new feature/);
     });
 
-    it('clears the selection with Escape, or a click beside the map', () => {
-      render(<App />);
+    it('clears the selection with Escape, or a click beside the map', async () => {
+      await openApp();
       clickHex('2703');
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(statusBar()).not.toHaveTextContent(/Feature \d+/);
@@ -197,15 +232,15 @@ describe('App', () => {
       expect(statusBar()).not.toHaveTextContent(/Feature \d+/);
     });
 
-    it('names the hexside under the pointer', () => {
-      render(<App />);
+    it('names the hexside under the pointer', async () => {
+      await openApp();
       const side = midpointOf(centerOf('2108'), centerOf('2109'));
       fireEvent.pointerMove(stage(), worldOnStage(side));
       expect(statusBar()).toHaveTextContent('Hexside 2109/N');
     });
 
-    it('selects a river from a click on its hexside', () => {
-      render(<App />);
+    it('selects a river from a click on its hexside', async () => {
+      await openApp();
       const side = midpointOf(centerOf('1805'), centerOf('1804'));
       const at = worldOnStage(side);
       fireEvent.pointerDown(stage(), { ...at, button: 0 });
@@ -218,7 +253,7 @@ describe('App', () => {
     const editedAt = () => /\n {2}- at: "([^"]*)"\n {4}terrain: \n$/.exec(yamlText())?.[1];
 
     it('starts a feature with Cmd+click, then adds, extends and removes atoms', async () => {
-      render(<App />);
+      await openApp();
       clickHex('2909', { metaKey: true });
       expect(editedAt()).toBe('2909');
       expect(cursorLineText()).toBe('    terrain: ');
@@ -233,14 +268,14 @@ describe('App', () => {
       expect(statusBar()).toHaveTextContent('not part of this feature');
     });
 
-    it('starts an empty feature from the button', () => {
-      render(<App />);
+    it('starts an empty feature from the button', async () => {
+      await openApp();
       fireEvent.click(screen.getByRole('button', { name: '+ New Feature' }));
       expect(editedAt()).toBe('');
     });
 
-    it('asks for a feature before extending or removing', () => {
-      render(<App />);
+    it('asks for a feature before extending or removing', async () => {
+      await openApp();
       const before = yamlText();
       clickHex('2909', { shiftKey: true });
       expect(yamlText()).toBe(before);
@@ -248,9 +283,9 @@ describe('App', () => {
     });
   });
 
-  it('toggles loud labels with L or the toolbar, and leaves them out of the export', () => {
+  it('toggles loud labels with L or the toolbar, and leaves them out of the export', async () => {
     const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
-    render(<App />);
+    await openApp();
     const toggle = screen.getByRole('button', { name: 'Labels+' });
     expect(stage().querySelector('.loud-labels')).toBeNull();
     fireEvent.keyDown(document.body, { key: 'l' });
@@ -265,9 +300,9 @@ describe('App', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('saves the YAML and exports the SVG', () => {
+  it('saves the YAML and exports the SVG', async () => {
     const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
-    render(<App />);
+    await openApp();
     fireEvent.click(screen.getByRole('button', { name: 'Save YAML' }));
     fireEvent.click(screen.getByRole('button', { name: 'Export SVG' }));
     expect(saved.mock.calls.map(([, name, type]) => [name, type])).toEqual([
@@ -278,27 +313,24 @@ describe('App', () => {
   });
 
   it('opens a YAML file', async () => {
-    render(<App />);
-    const file = new File(
-      ['hexmap: "1.0"\nlayout:\n  orientation: flat-down\n  all: "0101 - 0303 fill"\n'],
-      'tiny.hexmap.yaml'
-    );
-    fireEvent.change(screen.getByLabelText('Open YAML'), { target: { files: [file] } });
-    await waitFor(() => expect(editorView().state.doc.toString()).toContain('0101 - 0303'));
-    expect(select('Map').value).toBe('');
-    expect(select('Map').selectedOptions[0].text).toBe('tiny');
+    await openApp();
+    const { handle } = fakeFileHandle('tiny.hexmap.yaml', TINY_YAML);
+    vi.stubGlobal('showOpenFilePicker', async () => [handle]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open YAML' }));
+    await waitFor(() => expect(yamlText()).toBe(TINY_YAML));
+    expect(screen.getByText('tiny.hexmap.yaml')).toBeInTheDocument();
   });
 
-  it('collapses the YAML pane', () => {
-    render(<App />);
+  it('collapses the YAML pane', async () => {
+    await openApp();
     fireEvent.click(screen.getByRole('button', { name: 'Hide YAML' }));
     expect(document.querySelector('.yaml-pane')).toHaveClass('is-collapsed');
     fireEvent.click(screen.getByRole('button', { name: 'Show YAML' }));
     expect(document.querySelector('.yaml-pane')).not.toHaveClass('is-collapsed');
   });
 
-  it('resizes the YAML pane from the keyboard', () => {
-    render(<App />);
+  it('resizes the YAML pane from the keyboard', async () => {
+    await openApp();
     const separator = screen.getByRole('separator', { name: 'Resize YAML pane' });
     fireEvent.keyDown(separator, { key: 'ArrowRight' });
     expect(separator).toHaveAttribute('aria-valuenow', '45');
@@ -310,26 +342,37 @@ describe('App', () => {
   });
 
   it('opens a dropped YAML file or scan image', async () => {
-    render(<App />);
-    const drop = (file: File) => {
-      const event = new Event('drop', { bubbles: true, cancelable: true });
-      Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } });
-      act(() => {
-        document.dispatchEvent(event);
-      });
-      return event;
-    };
+    await openApp();
     const yamlFile = new File(
       ['hexmap: "1.0"\nlayout:\n  orientation: flat-down\n  all: "0101 - 0202 fill"\n'],
       'drop.yaml'
     );
-    expect(drop(yamlFile).defaultPrevented).toBe(true);
+    expect(dropFile(yamlFile).defaultPrevented).toBe(true);
     await waitFor(() => expect(editorView().state.doc.toString()).toContain('0101 - 0202'));
-    drop(new File(['png'], 'scan.png', { type: 'image/png' }));
-    expect(stage().querySelector('.underlay-layer img')).toHaveAttribute(
-      'alt',
-      'Reference scan scan.png'
+    dropFile(new File(['png'], 'scan.png', { type: 'image/png' }));
+    await waitFor(() =>
+      expect(stage().querySelector('.underlay-layer img')).toHaveAttribute(
+        'alt',
+        'Reference scan scan.png'
+      )
     );
+  });
+
+  it('does not undo into the previous map', async () => {
+    await openApp();
+    type('hexmap: "1.0"\n# mine\n');
+    fireEvent.change(select('Map'), { target: { value: 'russian-campaign' } });
+    await waitFor(() => expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml));
+    act(() => void undo(editorView()));
+    expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml);
+  });
+
+  it('saves a dropped file back to itself', async () => {
+    await openApp();
+    const file = await openTinyFile();
+    type(`${TINY_YAML}# mine\n`);
+    fireEvent.click(screen.getByRole('button', { name: 'Save YAML' }));
+    await waitFor(() => expect(file.writes).toEqual([`${TINY_YAML}# mine\n`]));
   });
 
   describe('reference scan', () => {
@@ -338,8 +381,8 @@ describe('App', () => {
       fireEvent.change(screen.getByLabelText('Load image'), { target: { files: [file] } });
     }
 
-    it('loads under the map with compare controls, and clears', () => {
-      render(<App />);
+    it('loads under the map with compare controls, and clears', async () => {
+      await openApp();
       expect(screen.queryByRole('slider', { name: 'Map opacity' })).toBeNull();
       loadScan();
       expect(stage().querySelector('.underlay-layer img')).toHaveAttribute('src', 'blob:scan');
@@ -356,8 +399,8 @@ describe('App', () => {
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:scan');
     });
 
-    it('calibrates from two hexes', () => {
-      render(<App />);
+    it('calibrates from two hexes', async () => {
+      await openApp();
       loadScan();
       fireEvent.click(screen.getByRole('button', { name: 'Calibrate (2-point)' }));
       expect(statusBar()).toHaveTextContent(
@@ -384,8 +427,8 @@ describe('App', () => {
       expect(JSON.parse(String(saved.mock.calls[0][0])).imageName).toBe('bfm-scan.jpg');
     });
 
-    it('fits a newly loaded scan to the width of the map', () => {
-      render(<App />);
+    it('fits a newly loaded scan to the width of the map', async () => {
+      await openApp();
       loadScan();
       const image = stage().querySelector('.underlay-layer img') as HTMLImageElement;
       vi.spyOn(image, 'naturalWidth', 'get').mockReturnValue(1000);
@@ -397,7 +440,7 @@ describe('App', () => {
     });
 
     it('loads a calibration file, and reports a broken one', async () => {
-      render(<App />);
+      await openApp();
       loadScan();
       fireEvent.click(screen.getByText('Fine-tune'));
       const sidecar = JSON.stringify({
@@ -424,8 +467,8 @@ describe('App', () => {
       );
     });
 
-    it('rejects a label that is not on the map', () => {
-      render(<App />);
+    it('rejects a label that is not on the map', async () => {
+      await openApp();
       loadScan();
       fireEvent.click(screen.getByRole('button', { name: 'Calibrate (2-point)' }));
       const at = hexOnStage('2909');
@@ -437,6 +480,27 @@ describe('App', () => {
       expect(prompt).toHaveTextContent('No hex 9999 on this map');
       fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('form', { name: 'Hex label' })).toBeNull();
+    });
+
+    it('comes back after a reload with its calibration, the draft and the style', async () => {
+      const { store, unmount } = await openApp();
+      type(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      fireEvent.change(select('Style'), { target: { value: 'classic' } });
+      loadScan();
+      const sidecar = { imageName: 'x', scale: 0.5, offsetX: 10, offsetY: 20, rotationDeg: 0 };
+      fireEvent.click(screen.getByText('Fine-tune'));
+      fireEvent.change(screen.getByLabelText('Load calibration'), {
+        target: { files: [new File([JSON.stringify(sidecar)], 'x.json')] },
+      });
+      await waitFor(() => expect(statusBar()).toHaveTextContent('Calibration for x loaded'));
+      await act(async () => void window.dispatchEvent(new Event('pagehide')));
+      unmount();
+
+      await openApp(store);
+      expect(yamlText()).toBe(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      expect(select('Style').value).toBe('classic');
+      const image = (await screen.findByAltText('Reference scan bfm-scan.jpg')) as HTMLImageElement;
+      expect(image.style.transform).toContain('matrix(0.5, 0, 0, 0.5, 10, 20)');
     });
   });
 });

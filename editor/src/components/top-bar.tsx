@@ -26,11 +26,9 @@ const NUDGES: readonly [label: string, glyph: string, nudge: CalibrationNudge][]
 
 export interface TopBarProps {
   maps: readonly { id: string; name: string }[];
-  mapId: string;
-  /** Name of a map opened from a file, which is not one of `maps`. */
-  fileName?: string;
+  fileName: string;
   onMapChange: (id: string) => void;
-  onOpenYaml: (file: File) => void;
+  onOpenYaml: () => void;
   onSaveYaml: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
@@ -244,21 +242,19 @@ export function TopBar(props: TopBarProps) {
         <span className="wordmark">hexerei</span>
         <Field label="Map">
           {(id) => (
-            <select
-              id={id}
-              value={props.mapId}
-              onChange={(event) => props.onMapChange(event.target.value)}
-            >
+            <select id={id} value="" onChange={(event) => props.onMapChange(event.target.value)}>
               {props.maps.map((map) => (
                 <option key={map.id} value={map.id}>
                   {map.name}
                 </option>
               ))}
-              {props.fileName && <option value="">{props.fileName}</option>}
+              <option value="">{props.fileName}</option>
             </select>
           )}
         </Field>
-        <FileButton label="Open YAML" accept=".yaml,.yml" onFile={props.onOpenYaml} />
+        <button type="button" onClick={props.onOpenYaml}>
+          Open YAML
+        </button>
         <button type="button" onClick={props.onSaveYaml}>
           Save YAML
         </button>
