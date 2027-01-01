@@ -14,6 +14,8 @@ import {
 } from '@hexmap/renderer';
 import { auditMap } from './audit';
 
+export const GRID_MODES: readonly GridMode[] = ['full', 'ticks', 'dots', 'none'];
+
 export const XRAY_STYLE_ID = 'xray';
 export type EditorStyleId = BuiltInStyleId | typeof XRAY_STYLE_ID;
 

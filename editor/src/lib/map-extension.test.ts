@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest';
+import { parseDocument } from 'yaml';
+import { analyzeHexmap } from './diagnostics';
+import { readMapExtension, writeStyle, writeUnderlay } from './map-extension';
+import { defaultKnobs } from './styles';
+
+const MAP = `hexmap: "1.0"
+layout:
+  orientation: flat-down
+  all: "0101 - 0505 fill"
+# last words
+`;
+const BLOCK = `extensions:
+  hexerei:
+    underlay:
+      image: ../images/scan.jpg # the good one
+      anchors: # hex -> pixel
+        "0101": [10, 20.5]
+        "0505": [300, 400]
+    style:
+      pack: classic
+      seed: 7
+`;
+const ANCHORS = [
+  { label: '0101', image: { x: 10, y: 20.5 } },
+  { label: '0505', image: { x: 300, y: 400 } },
+];
+const read = (source: string) => readMapExtension(parseDocument(source).contents);
+const classic = defaultKnobs('classic');
+
+describe('reading the hexerei extension', () => {
+  it('finds the underlay and the style', () => {
+    const { underlay, style, problems } = read(MAP + BLOCK);
+    expect(underlay).toMatchObject({ image: '../images/scan.jpg', anchors: ANCHORS });
+    expect(style).toEqual({ pack: 'classic', knobs: { seed: 7 } });
+    expect(problems).toEqual([]);
+  });
+
+  it('is empty in a map without one', () => {
+    expect(read(MAP)).toEqual({ underlay: undefined, style: { knobs: {} }, problems: [] });
+  });
+
+  it('keeps the zeros of unquoted labels', () => {
+    const { underlay } = read((MAP + BLOCK).replace('"0101"', '0101').replace('"0505"', '0505'));
+    expect(underlay?.anchors.map(({ label }) => label)).toEqual(['0101', '0505']);
+  });
+
+  it('reads every knob', () => {
+    const style = `extensions:
+  hexerei:
+    style: { grid: dots, region_noise: 0.1, path_relaxation: 0.2, river_meander: 0.3, seed: 4 }
+`;
+    expect(read(MAP + style).style).toEqual({
+      knobs: {
+        gridMode: 'dots',
+        regionNoise: 0.1,
+        pathRelaxation: 0.2,
+        riverMeander: 0.3,
+        seed: 4,
+      },
+    });
+  });
+
+  it.each([
+    ['pack: classic', 'pack: crayon', 'Unknown style pack "crayon"'],
+    ['pack: classic', 'pack: xray', 'Unknown style pack "xray"'],
+    ['seed: 7', 'seed: lots', 'style.seed must be a number'],
+    ['seed: 7', 'grid: wavy', 'Unknown grid "wavy"'],
+    ['        "0505": [300, 400]\n', '', 'Calibration needs exactly two anchors'],
+    ['[300, 400]', '[300]', 'An anchor needs the [x, y] pixel of its hex on the scan'],
+    ['"0505"', '"9999"', 'No hex 9999 on this map'],
+  ])('warns about a bad value: %s -> %s', (before, after, message) => {
+    const source = (MAP + BLOCK).replace(before, after);
+    const { diagnostics, model } = analyzeHexmap(source);
+    expect(diagnostics.map((d) => [d.severity, d.message])).toEqual([['warning', message]]);
+    const line = source.split('\n')[diagnostics[0].line - 1];
+    expect(line).toContain(after === '' ? 'anchors' : after.split(':')[0]);
+    expect(model).not.toBeNull();
+  });
+});
+
+describe('writing the underlay', () => {
+  it('adds the block to a map without one', () => {
+    const source = writeUnderlay(MAP, { image: 'my scan.jpg', anchors: ANCHORS });
+    expect(source).toBe(`${MAP}extensions:
+  hexerei:
+    underlay:
+      image: my scan.jpg
+      anchors:
+        "0101": [10, 20.5]
+        "0505": [300, 400]
+`);
+  });
+
+  it('changes only the values that differ, rounded to a tenth of a pixel', () => {
+    const anchors = [{ label: '0101', image: { x: 11.26, y: 20.5 } }, ANCHORS[1]];
+    const source = writeUnderlay(MAP + BLOCK, { image: '../images/scan.jpg', anchors });
+    expect(source).toBe((MAP + BLOCK).replace('[10, 20.5]', '[11.3, 20.5]'));
+  });
+
+  it('replaces anchors on other hexes', () => {
+    const anchors = [{ label: '0202', image: { x: 1, y: 2 } }, ANCHORS[1]];
+    const source = writeUnderlay(MAP + BLOCK, { image: '../images/scan.jpg', anchors });
+    expect(
+      read(source)
+        .underlay?.anchors.map(({ label }) => label)
+        .sort()
+    ).toEqual(['0202', '0505']);
+    expect(source).toContain('# the good one');
+  });
+
+  it('drops the anchors of a new image', () => {
+    const source = writeUnderlay(MAP + BLOCK, { image: 'other.jpg', anchors: [] });
+    expect(source).not.toContain('anchors');
+    expect(read(source)).toMatchObject({
+      underlay: { image: 'other.jpg', anchors: [] },
+      style: { pack: 'classic' },
+    });
+  });
+
+  it('removes the block, and what it leaves empty', () => {
+    expect(writeUnderlay(MAP + BLOCK, undefined)).toBe(`${MAP}extensions:
+  hexerei:
+    style:
+      pack: classic
+      seed: 7
+`);
+    const alone = writeUnderlay(MAP, { image: 'a.jpg', anchors: [] });
+    expect(writeUnderlay(alone, undefined)).toBe(MAP);
+    expect(writeUnderlay(MAP, undefined)).toBe(MAP);
+  });
+
+  it('leaves the keys and comments of others alone', () => {
+    const others = `extensions:
+  # a game engine's
+  my_engine:
+    fog_of_war: true
+  hexerei:
+    underlay:
+      scanned_by: pat # thanks
+      image: a.jpg
+# features follow
+features: []
+`;
+    const written = writeUnderlay(MAP + others, { image: 'b.jpg', anchors: ANCHORS });
+    for (const kept of ["# a game engine's", 'fog_of_war: true', 'scanned_by: pat # thanks']) {
+      expect(written).toContain(kept);
+    }
+    expect(written).toContain('# features follow\nfeatures: []\n');
+    expect(read(written).underlay).toMatchObject({ image: 'b.jpg', anchors: ANCHORS });
+    const cleared = writeUnderlay(written, undefined);
+    expect(cleared).toContain('scanned_by: pat # thanks');
+    expect(cleared).not.toContain('b.jpg');
+  });
+
+  it.each([
+    ['extensions: {}\n'],
+    ['extensions:\n'],
+    ['extensions:\n  hexerei:\n'],
+    ['extensions: { hexerei: { style: { seed: 3 } } }\n'],
+    ['extensions:\n  hexerei: { underlay: { image: a.jpg }, style: { seed: 3 } }\n'],
+    ['extensions:\n    hexerei:\n        style:\n            seed: 3'],
+  ])('copes with %j', (start) => {
+    const before = read(MAP + start);
+    const written = writeUnderlay(MAP + start, { image: 'b.jpg', anchors: ANCHORS });
+    expect(parseDocument(written).errors).toEqual([]);
+    expect(read(written)).toMatchObject({
+      underlay: { image: 'b.jpg', anchors: ANCHORS },
+      style: before.style,
+      problems: [],
+    });
+  });
+
+  it('quotes awkward file names', () => {
+    for (const image of ['a: b.jpg', '#1.png', '12', 'it\'s "x".png']) {
+      expect(read(writeUnderlay(MAP, { image, anchors: [] })).underlay?.image).toBe(image);
+    }
+  });
+});
+
+describe('writing the style', () => {
+  it('writes only what differs from the pack', () => {
+    const source = writeStyle(MAP, 'classic', { ...classic, riverMeander: 0.25 });
+    expect(source).toBe(`${MAP}extensions:
+  hexerei:
+    style:
+      pack: classic
+      river_meander: 0.25
+`);
+  });
+
+  it('removes knobs that are back at their defaults', () => {
+    expect(writeStyle(MAP + BLOCK, 'classic', classic)).toBe(
+      (MAP + BLOCK).replace('      seed: 7\n', '')
+    );
+  });
+});

@@ -15,6 +15,7 @@ import {
   type TerrainVocabulary,
 } from '@hexmap/core';
 import { type Document, isMap, isSeq } from 'yaml';
+import { readMapExtension } from './map-extension';
 import { pairOf, type Range, rangeOf, stringValue } from './yaml-ast';
 
 type Severity = Diagnostic['severity'];
@@ -200,6 +201,17 @@ class Analyzer {
     }
   }
 
+  /** Warns about values of the editor's own block that it has to ignore. */
+  extension(doc: Document, hexPath: HexPath, mesh: HexMesh): void {
+    const { problems, underlay } = readMapExtension(doc.contents);
+    for (const { range, message } of problems) this.report(range, 'warning', message);
+    for (const { label, range } of underlay?.anchors ?? []) {
+      if (!isHexOnMap(label, hexPath, mesh)) {
+        this.report(range ?? [0, 0], 'warning', `No hex ${label} on this map`);
+      }
+    }
+  }
+
   /** Warns about terrain keys the vocabulary does not define for the feature's geometry. */
   private featureTerrain(
     terrainNode: unknown,
@@ -214,6 +226,15 @@ class Analyzer {
       const message = `Unknown ${scope} "${key}": define it under terrain.${geometry ?? 'hex'}`;
       this.report(rangeOf(terrainNode), 'warning', message);
     }
+  }
+}
+
+function isHexOnMap(label: string, hexPath: HexPath, mesh: HexMesh): boolean {
+  try {
+    const { type, items } = hexPath.resolve(label);
+    return type === 'hex' && items.length === 1 && mesh.getHex(items[0]) !== undefined;
+  } catch {
+    return false;
   }
 }
 
@@ -250,6 +271,7 @@ export function analyzeHexmap(source: string): HexmapAnalysis {
       firstRow: 0,
     });
     const broken = analyzer.features(doc, hexPath, mesh);
+    analyzer.extension(doc, hexPath, mesh);
     try {
       model = loadModel(doc, broken);
     } catch (error) {
