@@ -45,7 +45,6 @@ function setup(props: Partial<MapStageProps> = {}) {
     graph,
     highlight: { hexes: [], edges: [], vertices: [] },
     loudLabels: false,
-    compare: 'opacity',
     opacity: 0.6,
     calibrating: false,
     calibrationMarks: [],
@@ -146,6 +145,16 @@ describe('MapStage', () => {
     expect(paths[1].getAttribute('d')).toBe(paths[0].getAttribute('d'));
   });
 
+  it('shows its toolbar beside the zoom buttons, where presses are not clicks on the map', () => {
+    const { stage, onMapClick } = setup({ toolbar: <button type="button">Tool</button> });
+    const tool = screen.getByRole('button', { name: 'Tool' });
+    expect(tool.parentElement).toContainElement(screen.getByRole('button', { name: 'Fit map' }));
+    fireEvent.pointerDown(tool, { button: 0 });
+    fireEvent.pointerUp(tool);
+    expect(onMapClick).not.toHaveBeenCalled();
+    expect(stage).toContainElement(tool);
+  });
+
   it('marks selected vertices', () => {
     const highlight = { hexes: [], edges: [], vertices: [{ x: 1, y: 2 }] };
     const { stage } = setup({ highlight });
@@ -188,32 +197,9 @@ describe('MapStage', () => {
       expect(onUnderlayLoad).toHaveBeenCalledWith({ width: 3000, height: 2000 });
     });
 
-    it('blends the map over it in opacity mode', () => {
-      const { stage } = setup({ underlay, compare: 'opacity', opacity: 0.4 });
+    it('blends the map over it', () => {
+      const { stage } = setup({ underlay, opacity: 0.4 });
       expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('0.4');
-    });
-
-    it('cuts the map away left of a draggable curtain in swipe mode', () => {
-      const { stage } = setup({ underlay, compare: 'swipe' });
-      const layer = stage.querySelector<HTMLElement>('.map-layer');
-      expect(layer?.style.clipPath).toBe('inset(0px 0px 0px 50%)');
-      const handle = screen.getByRole('slider', { name: 'Swipe curtain' });
-      fireEvent.keyDown(handle, { key: 'ArrowRight' });
-      expect(layer?.style.clipPath).toBe('inset(0px 0px 0px 55%)');
-    });
-
-    it('keeps hold of the curtain when a drag outruns its narrow handle', () => {
-      setup({ underlay, compare: 'swipe' });
-      const handle = screen.getByRole('slider', { name: 'Swipe curtain' });
-      const capture = vi.fn();
-      handle.setPointerCapture = capture;
-      fireEvent.pointerDown(handle, { button: 0, pointerId: 7 });
-      expect(capture).toHaveBeenCalledWith(7);
-    });
-
-    it('shows the map at full strength in X-ray mode', () => {
-      const { stage } = setup({ underlay, compare: 'xray', opacity: 0.2 });
-      expect(stage.querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('1');
     });
 
     it('sends clicks to the calibration while calibrating', () => {

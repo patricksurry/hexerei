@@ -25,9 +25,6 @@ export interface ViewMenuProps {
   editable: boolean;
   detail: DetailLevel;
   onDetailChange: (detail: DetailLevel) => void;
-  /** Bold coordinate pills over the map while editing (never exported). */
-  loudLabels: boolean;
-  onLoudLabelsChange: (on: boolean) => void;
 }
 
 const SLIDERS = [
@@ -124,15 +121,6 @@ export function ViewMenu({ styleId, knobs, editable, ...props }: ViewMenuProps) 
           </>
         )}
       </Field>
-      <button
-        type="button"
-        aria-pressed={props.loudLabels}
-        className={props.loudLabels ? 'is-active' : undefined}
-        title="Loud hex labels while editing (L)"
-        onClick={() => props.onLoudLabelsChange(!props.loudLabels)}
-      >
-        Labels+
-      </button>
     </Menu>
   );
 }

@@ -48,7 +48,7 @@ Save never changes the text.
 
 A small bar at the bottom of the map, beside the zoom buttons:
 
-    [ Map ----o---- Scan ]  [X-Ray]  [Labels+]            [+] [-] [Fit]
+    [ Scan ----o---- Map ]  [X-Ray]  [Labels+]            [+] [-] [Fit]
 
 - The opacity slider appears only when there is a scan, and also works in X-Ray.
 - X-Ray becomes one setting. Today it is both a style and a compare mode; the toolbar button and the

@@ -2,7 +2,7 @@ import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { MapModel } from '@hexmap/canvas';
 import { buildRenderGraph } from '@hexmap/renderer';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 import { fitView, parseViewBox } from './lib/map-geometry';
@@ -364,10 +364,7 @@ features:
   it('toggles loud labels with L or the toolbar, and leaves them out of the export', async () => {
     const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
     await openApp();
-    const toggle = () => {
-      openMenu('View');
-      return screen.getByRole('button', { name: 'Labels+' });
-    };
+    const toggle = () => screen.getByRole('button', { name: 'Labels+' });
     expect(stage().querySelector('.loud-labels')).toBeNull();
     fireEvent.keyDown(document.body, { key: 'l' });
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
@@ -522,6 +519,77 @@ features:
     expect(await screen.findByText('No recent maps')).toBeInTheDocument();
   });
 
+  describe('toolbar', () => {
+    const opacity = () => screen.queryByRole('slider', { name: 'Map opacity' });
+    const mapOpacity = () => stage().querySelector<HTMLElement>('.map-layer')?.style.opacity;
+    const audit = () => stage().querySelector('[data-plugin="audit"]');
+    const xray = () => screen.getByRole('button', { name: 'X-Ray' });
+
+    async function openWithScan(store = createMemorySessionStore()) {
+      const view = await openApp(store);
+      type(CALIBRATED);
+      dropFile(new File(['jpeg'], 'bfm-scan.jpg', { type: 'image/jpeg' }));
+      await waitFor(() => expect(stage().querySelector('.underlay-layer')).not.toBeNull());
+      return view;
+    }
+
+    it('fades the map over the scan, in X-Ray too', async () => {
+      await openApp();
+      expect(opacity()).toBeNull();
+      await waitFor(() => expect(mapOpacity()).toBe(''));
+      cleanup();
+      await openWithScan();
+      fireEvent.change(opacity() as HTMLElement, { target: { value: '30' } });
+      expect(mapOpacity()).toBe('0.3');
+      fireEvent.click(xray());
+      expect(mapOpacity()).toBe('0.3');
+      expect(opacity()).toHaveValue('30');
+    });
+
+    it('switches the same X-Ray as the style list', async () => {
+      await openApp();
+      fireEvent.click(xray());
+      expect(xray()).toHaveAttribute('aria-pressed', 'true');
+      expect(audit()).not.toBeNull();
+      openMenu('View');
+      expect(select('Style').value).toBe('xray');
+      fireEvent.change(select('Style'), { target: { value: 'watercolor' } });
+      expect(xray()).toHaveAttribute('aria-pressed', 'false');
+      expect(audit()).toBeNull();
+      expect(yamlText()).toBe(BFM);
+    });
+
+    it('takes the place of the controls in the menus', async () => {
+      await openWithScan();
+      openMenu('Underlay');
+      expect(screen.getAllByRole('slider', { name: 'Map opacity' })).toHaveLength(1);
+      expect(screen.queryByRole('radio')).toBeNull();
+      openMenu('View');
+      expect(screen.getAllByRole('button', { name: 'Labels+' })).toHaveLength(1);
+    });
+
+    it('still takes the L key after the slider was used', async () => {
+      await openWithScan();
+      fireEvent.keyDown(opacity() as HTMLElement, { key: 'l' });
+      expect(stage().querySelector('.loud-labels')).not.toBeNull();
+    });
+
+    it('opens a session left in swipe mode in the normal view', async () => {
+      const { store, unmount } = await openWithScan();
+      await act(async () => void window.dispatchEvent(new Event('pagehide')));
+      unmount();
+      const [{ id }] = await store.list();
+      const stored = await store.load(id);
+      if (!stored) throw new Error('not stored');
+      const view = { ...stored.view, compare: 'swipe' };
+      await store.put({ ...stored, view });
+      await openApp(store);
+      await waitFor(() => expect(mapOpacity()).toBe('0.6'));
+      expect(audit()).toBeNull();
+      expect(screen.queryByRole('slider', { name: 'Swipe curtain' })).toBeNull();
+    });
+  });
+
   describe('style in the YAML', () => {
     it('writes nothing when a map is opened or looked at', async () => {
       await openApp();
@@ -621,19 +689,10 @@ features:
       fireEvent.change(screen.getByLabelText('Load Image…'), { target: { files: [file] } });
     }
 
-    it('loads under the map with compare controls, and clears', async () => {
+    it('loads under the map, and clears', async () => {
       await openApp();
-      expect(screen.queryByRole('slider', { name: 'Map opacity' })).toBeNull();
       loadScan();
       expect(stage().querySelector('.underlay-layer img')).toHaveAttribute('src', 'blob:scan');
-      fireEvent.change(screen.getByRole('slider', { name: 'Map opacity' }), {
-        target: { value: '30' },
-      });
-      expect(stage().querySelector<HTMLElement>('.map-layer')?.style.opacity).toBe('0.3');
-      fireEvent.click(screen.getByRole('radio', { name: 'Swipe' }));
-      expect(screen.getByRole('slider', { name: 'Swipe curtain' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('radio', { name: 'X-Ray' }));
-      expect(stage().querySelector('[data-plugin="audit"]')).not.toBeNull();
       choose('Underlay', 'Clear');
       expect(stage().querySelector('.underlay-layer')).toBeNull();
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:scan');

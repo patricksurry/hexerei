@@ -28,6 +28,8 @@ export function editModeOf(keys: ModifierKeys): AtomEditMode | undefined {
 /** Whether keys pressed in this element are typing, which shortcuts must leave alone. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  // Letters do nothing to a slider, which keeps the focus after it is used.
+  if (target instanceof HTMLInputElement && target.type === 'range') return false;
   return (
     ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
     target.closest('[contenteditable="true"]') !== null

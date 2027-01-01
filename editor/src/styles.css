@@ -225,41 +225,6 @@ button.is-active {
   margin-left: 0.4rem;
 }
 
-.segmented {
-  display: inline-flex;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.segmented label {
-  position: relative;
-}
-
-.segmented input {
-  position: absolute;
-  opacity: 0;
-}
-
-.segmented span {
-  display: block;
-  padding: 0.2rem 0.65rem;
-  cursor: pointer;
-  background: #f4f6f2;
-}
-
-.segmented input:checked + span {
-  background: var(--ink);
-  color: #f4f6f2;
-}
-
-.segmented input:focus-visible + span {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
 /* --- Panes --------------------------------------------------------------- */
 
 .panes {
@@ -416,38 +381,29 @@ button.is-active {
   stroke-width: 3;
 }
 
-.swipe-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 14px;
-  margin-left: -7px;
-  cursor: ew-resize;
-  z-index: 3;
-}
-
-.swipe-handle::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 6px;
-  width: 2px;
-  background: var(--highlighter);
-  box-shadow: 0 0 0 1px var(--ink);
-}
-
 .stage-controls {
   position: absolute;
   right: 0.75rem;
   bottom: 0.75rem;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.25rem;
   z-index: 4;
 }
 
 .stage-controls button {
   min-width: 2rem;
+}
+
+.stage-controls .opacity {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: #f4f6f2;
 }
 
 /* --- Editing and selection pills ------------------------------------------ */
@@ -579,10 +535,6 @@ button.is-active {
 /* --- Controls inside menus ----------------------------------------------- */
 
 .menu-panel .field,
-.menu-panel .segmented {
-  margin: 0 0.6rem;
-}
-
 .menu-panel .field > label {
   min-width: 6.5rem;
 }

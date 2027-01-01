@@ -38,6 +38,7 @@ import { FileMenu } from './file-menu';
 import { MapStage } from './map-stage';
 import { PaneDivider } from './pane-divider';
 import { StagePills } from './stage-pills';
+import { StageToolbar } from './stage-toolbar';
 import { TitleBar } from './title-bar';
 import { UnderlayMenu } from './underlay-menu';
 import { ViewMenu } from './view-menu';
@@ -180,7 +181,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     (change: SessionChange) => updateSession(change, id),
     [updateSession, id]
   );
-  const { xray, detail, compare, opacity } = session.view;
+  const { xray, detail, opacity } = session.view;
   const extension = useMapExtension(session.draft);
   const { editable } = extension;
   const packId = extension.style.pack ?? DEFAULT_PACK;
@@ -231,13 +232,12 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   });
   useFileDrop(underlay.load, api.openFile);
 
-  // X-Ray, chosen as the style or to compare, leaves the map's own style as it was.
-  const isXray = xray || (underlay.underlay !== undefined && compare === 'xray');
-  const renderStyleId = isXray ? XRAY_STYLE_ID : packId;
+  // X-Ray leaves the map's own style as it was.
+  const renderStyleId = xray ? XRAY_STYLE_ID : packId;
   const moving = preview?.draft === session.draft ? preview.knobs : undefined;
   const renderKnobs = useMemo(
-    () => (isXray ? defaultKnobs(XRAY_STYLE_ID) : { ...knobs, ...moving }),
-    [isXray, moving, knobs]
+    () => (xray ? defaultKnobs(XRAY_STYLE_ID) : { ...knobs, ...moving }),
+    [xray, moving, knobs]
   );
   const style = useMemo(() => styleFor(renderStyleId, renderKnobs), [renderStyleId, renderKnobs]);
   const { svg, ms } = useMemo(() => {
@@ -317,8 +317,6 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           editable={editable}
           detail={detail}
           onDetailChange={(next) => setView({ detail: next })}
-          loudLabels={loudLabels}
-          onLoudLabelsChange={setLoudLabels}
         />
         <UnderlayMenu
           hasUnderlay={underlay.hasScan}
@@ -327,10 +325,6 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           onLoadImage={underlay.load}
           onCalibrate={underlay.toggleCalibration}
           onClear={underlay.clear}
-          compare={compare}
-          onCompareChange={(next) => setView({ compare: next })}
-          opacity={opacity}
-          onOpacityChange={(next) => setView({ opacity: next })}
           onNudge={underlay.nudge}
           editable={editable}
         />
@@ -364,7 +358,6 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
               highlight={highlight}
               loudLabels={loudLabels}
               underlay={underlay.underlay}
-              compare={compare}
               opacity={opacity}
               calibrating={flow.step !== 'off'}
               calibrationMarks={underlay.marks}
@@ -373,6 +366,16 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
               onScanClick={underlay.scanClick}
               onScaleChange={setStageScale}
               onUnderlayLoad={underlay.onImageLoad}
+              toolbar={
+                <StageToolbar
+                  opacity={underlay.underlay && opacity}
+                  onOpacityChange={(next) => setView({ opacity: next })}
+                  xray={xray}
+                  onXrayChange={(next) => setView({ xray: next })}
+                  loudLabels={loudLabels}
+                  onLoudLabelsChange={setLoudLabels}
+                />
+              }
             />
           ) : (
             <p className="empty-stage">Fix the errors in the YAML to see the map.</p>

@@ -1,13 +1,6 @@
 import type { CalibrationNudge } from '../lib/calibration';
 import { FileButton } from './controls';
-import type { CompareMode } from './map-stage';
 import { Menu, MenuItem } from './menu';
-
-const COMPARE_MODES: readonly [CompareMode, string][] = [
-  ['opacity', 'Opacity'],
-  ['swipe', 'Swipe'],
-  ['xray', 'X-Ray'],
-];
 
 const NUDGES: readonly [label: string, glyph: string, nudge: CalibrationNudge][] = [
   ['Nudge left', '←', { dx: -1 }],
@@ -28,10 +21,6 @@ export interface UnderlayMenuProps {
   onLoadImage: (file: File) => void;
   onCalibrate: () => void;
   onClear: () => void;
-  compare: CompareMode;
-  onCompareChange: (mode: CompareMode) => void;
-  opacity: number;
-  onOpacityChange: (opacity: number) => void;
   onNudge: (nudge: CalibrationNudge) => void;
   /** False while the YAML, which says where the scan lies, is broken. */
   editable: boolean;
@@ -45,31 +34,6 @@ function ScanControls(props: UnderlayMenuProps) {
         disabled={!props.editable}
         onSelect={props.onCalibrate}
       />
-      <fieldset className="segmented">
-        <legend className="visually-hidden">Compare</legend>
-        {COMPARE_MODES.map(([mode, label]) => (
-          <label key={mode}>
-            <input
-              type="radio"
-              name="compare"
-              value={mode}
-              checked={props.compare === mode}
-              onChange={() => props.onCompareChange(mode)}
-            />
-            <span>{label}</span>
-          </label>
-        ))}
-      </fieldset>
-      {props.compare === 'opacity' && (
-        <input
-          type="range"
-          aria-label="Map opacity"
-          min={0}
-          max={100}
-          value={Math.round(props.opacity * 100)}
-          onChange={(event) => props.onOpacityChange(event.target.valueAsNumber / 100)}
-        />
-      )}
       {props.calibrated && (
         <div className="nudges">
           {NUDGES.map(([label, glyph, nudge]) => (

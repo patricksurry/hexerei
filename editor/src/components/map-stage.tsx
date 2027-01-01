@@ -1,7 +1,7 @@
 import type { Point, RenderGraph, WorldRect } from '@hexmap/renderer';
 import {
-  type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import { type SimilarityTransform, toCssMatrix } from '../lib/calibration';
-import { editModeOf, horizontalStep } from '../lib/keys';
+import { editModeOf } from '../lib/keys';
 import {
   type FeatureHighlight,
   fitView,
@@ -22,9 +22,6 @@ import {
   zoomView,
 } from '../lib/map-geometry';
 import type { AtomEditMode } from '../lib/yaml-mutations';
-
-/** How the rendered map is compared with a reference scan beneath it. */
-export type CompareMode = 'opacity' | 'swipe' | 'xray';
 
 export interface Underlay {
   url: string;
@@ -40,8 +37,7 @@ export interface MapStageProps {
   /** Draws every hex's coordinates in bold pills over the map, for editing only. */
   loudLabels: boolean;
   underlay?: Underlay;
-  compare: CompareMode;
-  /** Opacity of the map over the scan in 'opacity' mode, 0..1. */
+  /** Opacity of the map over the scan, 0..1. */
   opacity: number;
   /** While calibrating, clicks pick points on the scan instead of hexes. */
   calibrating: boolean;
@@ -55,11 +51,12 @@ export interface MapStageProps {
   onScaleChange: (scale: number) => void;
   /** The natural size of the scan, once it has loaded. */
   onUnderlayLoad?: (size: Size) => void;
+  /** Controls to show beside the zoom buttons. */
+  toolbar?: ReactNode;
 }
 
 const CLICK_TOLERANCE_PX = 4;
 const WHEEL_ZOOM_RATE = 0.0015;
-const SWIPE_STEP = 0.05;
 const EMPTY_SHEET: WorldRect = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
 
 function ringPath(ring: Point[]): string {
@@ -155,11 +152,10 @@ function useStageView(stage: RefObject<HTMLDivElement | null>, sheet: WorldRect)
 
 /** The live map, with an optional reference scan beneath it and the selection above it. */
 export function MapStage(props: MapStageProps) {
-  const { svg, graph, highlight, underlay, compare, opacity, calibrating } = props;
+  const { svg, graph, highlight, underlay, opacity, calibrating } = props;
   const stage = useRef<HTMLDivElement>(null);
   const svgHost = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
-  const [swipe, setSwipe] = useState(0.5);
   const [sheetKey, setSheetKey] = useState('');
   const [sheet, setSheet] = useState<WorldRect>(EMPTY_SHEET);
   const { view, setView, fit } = useStageView(stage, sheet);
@@ -214,20 +210,6 @@ export function MapStage(props: MapStageProps) {
     else props.onMapClick(world, editModeOf(event));
   };
 
-  const onSwipeKey = (event: KeyboardEvent) => {
-    const step = horizontalStep(event.key) * SWIPE_STEP;
-    if (step === 0) return;
-    event.preventDefault();
-    setSwipe((current) => Math.min(1, Math.max(0, Math.round((current + step) * 100) / 100)));
-  };
-
-  const onSwipeDrag = (event: PointerEvent) => {
-    event.stopPropagation();
-    if (!(event.buttons & 1 && stage.current)) return;
-    const rect = stage.current.getBoundingClientRect();
-    setSwipe(Math.min(1, Math.max(0, (event.clientX - rect.left) / stage.current.clientWidth)));
-  };
-
   const width = sheet.maxX - sheet.minX;
   const height = sheet.maxY - sheet.minY;
   const worldStyle = {
@@ -235,13 +217,7 @@ export function MapStage(props: MapStageProps) {
     width,
     height,
   };
-  const isSwipe = underlay !== undefined && compare === 'swipe';
-  const mapLayerStyle = underlay
-    ? {
-        opacity: compare === 'opacity' ? opacity : 1,
-        clipPath: isSwipe ? `inset(0px 0px 0px ${Math.round(swipe * 100)}%)` : undefined,
-      }
-    : undefined;
+  const mapLayerStyle = underlay && { opacity };
   const markRadius = graph.hexSize * 0.25;
 
   return (
@@ -292,30 +268,12 @@ export function MapStage(props: MapStageProps) {
           </svg>
         </div>
       </div>
-      {isSwipe && (
-        <div
-          className="swipe-handle"
-          role="slider"
-          tabIndex={0}
-          aria-label="Swipe curtain"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(swipe * 100)}
-          style={{ left: `${swipe * 100}%` }}
-          onKeyDown={onSwipeKey}
-          onPointerDown={(event) => {
-            event.stopPropagation();
-            // The handle is narrow; without this a quick drag leaves it behind.
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={onSwipeDrag}
-        />
-      )}
-      <div className="stage-controls">
+      {/* Presses here are not clicks on the map. */}
+      <div className="stage-controls" onPointerDown={(event) => event.stopPropagation()}>
+        {props.toolbar}
         <button
           type="button"
           aria-label="Zoom in"
-          onPointerDown={(event) => event.stopPropagation()}
           onClick={() => setView((v) => zoomView(v, centerOf(stage.current), 1.25))}
         >
           +
@@ -323,17 +281,11 @@ export function MapStage(props: MapStageProps) {
         <button
           type="button"
           aria-label="Zoom out"
-          onPointerDown={(event) => event.stopPropagation()}
           onClick={() => setView((v) => zoomView(v, centerOf(stage.current), 0.8))}
         >
           −
         </button>
-        <button
-          type="button"
-          aria-label="Fit map"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={fit}
-        >
+        <button type="button" aria-label="Fit map" onClick={fit}>
           Fit
         </button>
       </div>

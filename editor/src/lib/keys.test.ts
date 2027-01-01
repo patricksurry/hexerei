@@ -46,6 +46,12 @@ describe('isTypingTarget', () => {
     expect(isTypingTarget(document.createElement('button'))).toBe(false);
     expect(isTypingTarget(null)).toBe(false);
   });
+
+  it('is false for a slider, which letters do nothing to', () => {
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    expect(isTypingTarget(slider)).toBe(false);
+  });
 });
 
 describe('fileCommandOf', () => {

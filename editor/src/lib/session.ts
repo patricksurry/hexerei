@@ -3,7 +3,6 @@
  * It lives in the browser (see `session-store`), never in the `.hexmap.yaml` file.
  */
 import type { DetailLevel } from '@hexmap/renderer';
-import type { CompareMode } from '../components/map-stage';
 import { SAMPLE_MAPS } from './sample-maps';
 
 /** A reference scan under the map; the map's YAML says where it sits. */
@@ -17,8 +16,7 @@ export interface ViewSettings {
   /** Shows the X-Ray / Audit style in place of the map's own. */
   xray: boolean;
   detail: DetailLevel;
-  compare: CompareMode;
-  /** Opacity of the map over the scan in 'opacity' mode, 0..1. */
+  /** Opacity of the map over the scan, 0..1. */
   opacity: number;
 }
 
@@ -70,7 +68,6 @@ export function createSession(
     view: {
       xray: false,
       detail: 'auto',
-      compare: 'opacity',
       opacity: 0.6,
     },
   };
