@@ -1,6 +1,11 @@
 import type { FormEvent, ReactNode } from 'react';
 import type { CalibrationFlow } from '../lib/calibration-flow';
 
+/** One function for every render, so that it runs only when the input appears. */
+function selectText(input: HTMLInputElement | null) {
+  input?.select();
+}
+
 function LabelForm(props: {
   flow: Extract<CalibrationFlow, { step: 'label' }>;
   onConfirm: (label: string) => void;
@@ -20,7 +25,7 @@ function LabelForm(props: {
           name="label"
           defaultValue={flow.suggestedLabel}
           // The prompt opens on the user's click, so its label is ready to retype.
-          ref={(input) => input?.select()}
+          ref={selectText}
         />
       </label>
       <button type="submit">Confirm</button>

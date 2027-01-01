@@ -463,6 +463,10 @@ export class HexPath {
           if (cursor.type === 'edge' && cursor.currentSegment.length > 0) {
             const lastEdgeId = cursor.currentSegment[cursor.currentSegment.length - 1];
             const edgePath = this.resolveEdgeShortestPath(lastEdgeId, id, flip);
+            if (!edgePath) {
+              const [from, to] = [lastEdgeId, id].map((edge) => this.idToAtom(edge, 'edge'));
+              throw new Error(`Hexsides ${from} and ${to} are too far apart to connect`);
+            }
             applyIds(edgePath.slice(1));
           } else {
             const pathBetween = this.resolveShortestPath(cursor.lastHex, cube, flip);
@@ -688,7 +692,16 @@ export class HexPath {
     const short = this.serialize(waypoints, type, segmentExits, { atomLabels });
 
     const isShorter = waypoints.flat().length < atomCount && short.length <= path.length;
-    return isShorter && isSamePath(this.resolve(short), before, joinable) ? short : path;
+    return isShorter && this.isWrittenAs(short, before, joinable) ? short : path;
+  }
+
+  /** Whether `path` reads back as `expected`; some label formats are written but not read. */
+  private isWrittenAs(path: string, expected: HexPathResult, joinable: boolean): boolean {
+    try {
+      return isSamePath(this.resolve(path), expected, joinable);
+    } catch {
+      return false;
+    }
   }
 
   /** How many atoms a path writes out, or undefined if it holds more than atoms and connectors. */
@@ -719,9 +732,9 @@ export class HexPath {
     return reach;
   }
 
-  /** The atoms that `from - to` names. */
+  /** The atoms that `from - to` names; none if they are too far apart. */
   private routeBetween(from: string, to: string, type: GeometryType): string[] {
-    if (type === 'edge') return this.resolveEdgeShortestPath(from, to);
+    if (type === 'edge') return this.resolveEdgeShortestPath(from, to) ?? [];
     const route = this.resolveShortestPath(Hex.hexFromId(from), Hex.hexFromId(to));
     return route.map((cube) => this.formatId(cube));
   }
@@ -923,13 +936,18 @@ export class HexPath {
   /**
    * BFS shortest path between two edges in the edge adjacency graph.
    * Two edges are adjacent if they share a vertex.
-   * Returns the sequence of boundary IDs from start to end (inclusive).
+   * Returns the sequence of boundary IDs from start to end (inclusive), or undefined if the end
+   * is further away than the search goes.
    *
    * Note: flip (~ operator) is best-effort — BFS marks nodes visited globally,
    * so alternate paths sharing intermediate nodes with the first path won't be
    * found. This matches the hex path ~ semantics (best-effort alternate).
    */
-  private resolveEdgeShortestPath(startId: string, endId: string, flip: boolean = false): string[] {
+  private resolveEdgeShortestPath(
+    startId: string,
+    endId: string,
+    flip: boolean = false
+  ): string[] | undefined {
     if (startId === endId) return [startId];
 
     const MaxVisited = 1000;
@@ -964,8 +982,6 @@ export class HexPath {
 
       if (foundPaths.length >= 2) break;
     }
-
-    if (foundPaths.length === 0) return [startId]; // unreachable
 
     return flip && foundPaths.length > 1 ? foundPaths[1] : foundPaths[0];
   }

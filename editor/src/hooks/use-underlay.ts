@@ -55,10 +55,8 @@ function unlockedTransform({ minX, minY, maxX }: WorldRect, size?: Size): Simila
 /** The spots chosen so far, in world units. */
 function marksOf(flow: CalibrationFlow, transform: SimilarityTransform): Point[] {
   if (flow.step === 'off') return [];
-  return [
-    ...(flow.first ? [flow.first.world] : []),
-    ...(flow.step === 'label' ? [imageToWorld(transform, flow.image)] : []),
-  ];
+  const spots = [flow.first?.image, flow.step === 'label' ? flow.image : undefined];
+  return spots.flatMap((spot) => (spot ? [imageToWorld(transform, spot)] : []));
 }
 
 /** The reference scan under the map, lined up by the two anchors in the YAML. */

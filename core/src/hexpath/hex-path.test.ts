@@ -1264,6 +1264,11 @@ describe('HexPath RFC Compliance', () => {
     });
   });
 
+  it('refuses to connect hexsides too far apart to find a route, rather than drop one', () => {
+    expect(() => hexPath.resolve('0120/N - 2120/N')).toThrow(/0120\/N|0119\/S/);
+    expect(() => hexPath.simplify('0120/N - 2120/N')).toThrow('too far apart');
+  });
+
   describe('simplify', () => {
     /** Every atom of a path written out, as a list of clicks leaves it. */
     const spelledOut = (path: string) => {
@@ -1289,6 +1294,13 @@ describe('HexPath RFC Compliance', () => {
       const short = hexPath.simplify(spelledOut(path));
       expect(atomsOf(short)).toEqual(atomsOf(path));
       expect(short.split(' - ').length).toBeLessThanOrEqual(path.split(' - ').length);
+    });
+
+    it('leaves alone a path whose short form cannot be read back', () => {
+      // Labels such as 01.02 are written, but not read.
+      const dotted = new HexPath(mesh, { labelFormat: 'XX.YY' });
+      const cubes = '0,0,0 - 0,1,-1 - 0,2,-2';
+      expect(dotted.simplify(cubes)).toBe(cubes);
     });
 
     it('keeps inline labels and the hexsides a path leaves by', () => {

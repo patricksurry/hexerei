@@ -750,6 +750,38 @@ features:
       expect(view()).toBe(fitted);
     });
 
+    it('leaves a half-typed label alone when the pointer moves', async () => {
+      await openApp();
+      loadScan();
+      const at = hexOnStage('1802');
+      fireEvent.pointerDown(stage(), { ...at, button: 0 });
+      fireEvent.pointerUp(stage(), at);
+      const input = within(screen.getByRole('form', { name: 'Hex label' })).getByRole('textbox');
+      const { value, selectionStart, selectionEnd } = input as HTMLInputElement;
+      expect([selectionStart, selectionEnd]).toEqual([0, value.length]);
+      fireEvent.change(input, { target: { value: '18' } });
+      (input as HTMLInputElement).setSelectionRange(2, 2);
+      fireEvent.pointerMove(stage(), hexOnStage('2205'));
+      expect((input as HTMLInputElement).selectionStart).toBe(2);
+    });
+
+    it('keeps the first mark where the scan was clicked', async () => {
+      await openApp();
+      loadScan();
+      const marks = () =>
+        [...stage().querySelectorAll('.calibration-marks circle')].map((mark) => [
+          mark.getAttribute('cx'),
+          mark.getAttribute('cy'),
+        ]);
+      const at = hexOnStage('1802');
+      fireEvent.pointerDown(stage(), { ...at, button: 0 });
+      fireEvent.pointerUp(stage(), at);
+      const clicked = marks();
+      expect(clicked).toHaveLength(1);
+      fireEvent.submit(screen.getByRole('form', { name: 'Hex label' }));
+      expect(marks()).toEqual(clicked);
+    });
+
     it('does not calibrate a scan that the YAML has anchors for', async () => {
       await openApp();
       type(CALIBRATED);

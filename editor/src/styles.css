@@ -539,7 +539,10 @@ button.is-active {
 
 /* --- Controls inside menus ----------------------------------------------- */
 
-.menu-panel .field,
+.menu-panel .field {
+  margin: 0 0.6rem;
+}
+
 .menu-panel .field > label {
   min-width: 6.5rem;
 }

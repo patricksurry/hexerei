@@ -77,8 +77,9 @@ function pathOf(result: HexPathResult): Path {
   const onPath = new Set(traced.flat());
   // The hexes inside a `fill` are in no segment; written out, they stay when `fill` cannot.
   const inside = result.items.filter((id) => !onPath.has(id)).map((id) => [id]);
-  const segments = [...traced, ...inside];
-  return { segments, exits: segments.map((_, i) => result.segmentExits?.[i] ?? {}) };
+  // They go first, so that a path is still extended from where it was last traced to.
+  const exits = traced.map((_, i) => result.segmentExits?.[i] ?? {});
+  return { segments: [...inside, ...traced], exits: [...inside.map(() => ({})), ...exits] };
 }
 
 /** Removes every visit to `id`, splitting segments around it; outer exits stay at the ends. */
@@ -172,7 +173,11 @@ export function editFeatureAt(
   const { atomLabels } = result;
   const value = hexPath.serialize(path.segments, atom.geometry, path.exits, { atomLabels });
   const joinable = isJoinable(model, item, atom.geometry);
-  return { ok: true, edit: replaceAt(source, atNode, hexPath.simplify(value, { joinable })) };
+  try {
+    return { ok: true, edit: replaceAt(source, atNode, hexPath.simplify(value, { joinable })) };
+  } catch (error) {
+    return { ok: false, reason: `That path cannot be written: ${String(error)}` };
+  }
 }
 
 /** The shorter form of the feature's path, if it has one. */

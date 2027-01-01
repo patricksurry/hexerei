@@ -218,6 +218,13 @@ describe('short paths', () => {
     expect([...without].sort()).toEqual(before.filter((id) => id !== hex('0202').id).sort());
   });
 
+  it('extends the last path written, not a hex inside a filled outline', () => {
+    const source = at(Woods, '0101 - 0301 - 0303 - 0103 fill, 0503');
+    const before = hexPath.resolve('0101 - 0301 - 0303 - 0103 fill, 0503 - 0505').items;
+    const after = hexPath.resolve(String(edited(1, hex('0505'), 'extend', source).at)).items;
+    expect([...after].sort()).toEqual([...before].sort());
+  });
+
   it.each(['>', '|', '>-'])('replaces a path written as a %s block', (style) => {
     const source = MAP.replace('"0202 0303" # woods', `${style}\n      0202\n      0303`);
     expect(edited(1, hex('0404'), 'toggle', source).yaml).toBe(
@@ -266,6 +273,39 @@ describe('simplifyPaths', () => {
     const { source } = simplifyPaths(HEADER + Features, model);
     expect(simplifyPaths(source, model)).toEqual({ source, count: 0 });
     expect(simplifyPaths(HEADER, model)).toEqual({ source: HEADER, count: 0 });
+  });
+});
+
+describe('paths that cannot be written back', () => {
+  const big = (layout: string, paths: string[]) => `hexmap: "1.0"
+layout:
+  orientation: flat-down
+  ${layout}
+terrain:
+  edge:
+    river: {}
+features:
+${paths.map((path) => `  - at: "${path}"\n    terrain: river\n`).join('')}`;
+  const wide = 'all: "0101 - 4001 - 4040 - 0140 fill"';
+
+  it('keeps the far end of a river too long to connect, and says so on a click', () => {
+    const source = big(wide, ['0120/N - 2120/N', '0101/N']);
+    const map = MapModel.load(source);
+    expect(simplifyPaths(source, map)).toEqual({ source, count: 0 });
+    const [id] = hexPathFor(map).resolve('2120/N').items;
+    const result = editFeatureAt(source, map, 1, { id, geometry: 'edge' }, 'extend');
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining('too far apart') });
+  });
+
+  it('leaves a map alone whose labels cannot be read back, and says so on a click', () => {
+    const source = big('label: XX.YY\n  all: "0101 - 0501 - 0505 - 0105 fill"', [
+      '0101/N - 0201/N - 0301/N',
+    ]);
+    const map = MapModel.load(source);
+    expect(simplifyPaths(source, map)).toEqual({ source, count: 0 });
+    const [id] = hexPathFor(map).resolve('0303/N').items;
+    const result = editFeatureAt(source, map, 0, { id, geometry: 'edge' }, 'toggle');
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining('cannot be written') });
   });
 });
 
