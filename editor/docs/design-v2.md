@@ -74,7 +74,7 @@ Designed specifically for **tracing new maps** and **auditing/fixing VLM-extract
 
 ### 4.1 Loading & Persistence
 - Drag-and-drop (or file picker) any local `.jpg`/`.png`/`.webp` scan onto the map stage.
-- Stored purely in browser session / IndexedDB (one record per open map; see [file-workflow-design.md](file-workflow-design.md))—the image is **never written into `.hexmap.yaml`**; its name and calibration are ([map-extensions-design.md](map-extensions-design.md)).
+- Stored purely in browser session / IndexedDB (one record per open map; see [file-workflow-design.md](file-workflow-design.md))—the image is **never written into `.hexmap.yaml`**; its name and calibration are kept there, under `extensions.hexerei` ([map-extensions-design.md](map-extensions-design.md)).
 
 ### 4.2 Two-Point Interactive Grid Calibration
 No manual pixel math required:
@@ -155,7 +155,7 @@ The **format** says *what kind of spatial entity* it is (`kind: point`); the **S
   - Knobs: region noise, path relaxation, river meander, seed, and grid mode; switching style resets them to that style's defaults.
 
 ### Phase 3.4 progress (underlay & comparison, built alongside 3.2)
-- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center kept in the YAML, and Opacity / Swipe / X-Ray compare modes.
+- Done: load a scan (file picker or drop anywhere on the window), two-point calibration (`src/lib/calibration.ts`, `calibration-flow.ts`) with fine-tune nudges about the map center, both kept in the YAML, and Opacity / Swipe / X-Ray compare modes.
 - Done: the `X-Ray / Audit` style (classic pack with transparent clear terrain and paper, a bold full grid, bolder opaque lines) and its audit layer (`src/lib/audit.ts`): rings on dangling hex-path and hexside-path ends (no settlement, other path, water, map edge or hexside exit), and on unnamed settlements.
 - Done: the scan and its calibration persist in IndexedDB ([file-workflow-design.md](file-workflow-design.md)).
 - Open: flags for unmapped terrain keys in the audit layer (they already show as YAML warnings).

@@ -30,8 +30,8 @@ The workspace packages resolve to their TypeScript sources, so nothing needs bui
   file name marks unsaved changes.
 - **Picking up where you left off.** The draft, scan image and view settings of each map are
   kept in this browser as you work, so Back, a reload or quitting loses nothing but undo history.
-  **Open Recent** returns to other maps, saved or not. This does
-  not follow you to another browser.
+  **Open Recent** returns to other maps, saved or not. This
+  does not follow you to another browser.
 - **Reference scan.** Load (**Underlay** menu) or drop an image, then **Calibrate (2-point)**: click
   the center of a hex on the scan and confirm its label, then do the same for a hex far away.
   Compare with the opacity slider, the swipe curtain, or X-Ray, which flags dangling rails and
