@@ -1,6 +1,6 @@
 # Editing Improvements: Calibration, Shorter Paths, Toolbar
 
-**Status:** Draft for approval, 2027-01-01
+**Status:** Approved 2027-01-01
 **Package:** `editor/`, with path shortening in `core/`
 **Related:** [map-extensions-design.md](map-extensions-design.md), [RFC HexPath](../../rfc/src/06-hexpath.md)
 
