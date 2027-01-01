@@ -1,7 +1,7 @@
 /**
  * Locks a reference scan onto the rendered map: a similarity transform (uniform scale, rotation
  * and offset) from image pixels to world units, solved from two hexes whose centers are known on
- * both. Calibration is editor state only and never touches the `.hexmap.yaml` file.
+ * both. The map's YAML records those two hexes (see `map-extension`), not the transform.
  */
 import type { Point } from '@hexmap/renderer';
 
@@ -27,15 +27,6 @@ export interface CalibrationNudge {
   dRotationDeg?: number;
   /** Fractional change of scale, e.g. 0.01 for 1% larger. */
   dScale?: number;
-}
-
-/** The sidecar file a calibration is shared in. */
-interface CalibrationSidecar {
-  imageName: string;
-  scale: number;
-  offsetX: number;
-  offsetY: number;
-  rotationDeg: number;
 }
 
 const DEGREES = 180 / Math.PI;
@@ -99,43 +90,19 @@ export function toCssMatrix(t: SimilarityTransform): string {
   return `matrix(${[cos, sin, -sin, cos, t.offsetX, t.offsetY].join(', ')})`;
 }
 
-export function serializeCalibration(t: SimilarityTransform, imageName: string): string {
-  const sidecar: CalibrationSidecar = {
-    imageName,
-    scale: t.scale,
-    offsetX: t.offsetX,
-    offsetY: t.offsetY,
-    rotationDeg: t.rotationRad * DEGREES,
-  };
-  return JSON.stringify(sidecar, null, 2);
-}
-
-function isSidecar(value: unknown): value is CalibrationSidecar {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const v = value as Record<keyof CalibrationSidecar, unknown>;
-  const numbers = [v.scale, v.offsetX, v.offsetY, v.rotationDeg];
-  return (
-    typeof v.imageName === 'string' &&
-    numbers.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
-    (v.scale as number) > 0
-  );
-}
-
-export function parseCalibration(json: string): {
-  imageName: string;
-  transform: SimilarityTransform;
-} {
-  let value: unknown;
+/** The transform two labelled hexes lock, or undefined unless both are on the map and differ. */
+export function transformFrom(
+  anchors: readonly { label: string; image: Point }[],
+  centerOf: (label: string) => Point | undefined
+): SimilarityTransform | undefined {
+  const [a, b] = anchors.flatMap(({ label, image }) => {
+    const world = centerOf(label);
+    return world ? [{ image, world }] : [];
+  });
+  if (!(a && b)) return undefined;
   try {
-    value = JSON.parse(json);
+    return solveCalibration(a, b);
   } catch {
-    throw new Error('Calibration file is not valid JSON');
+    return undefined;
   }
-  if (!isSidecar(value)) {
-    throw new Error(
-      'Calibration file needs imageName, a positive scale, offsetX, offsetY and rotationDeg'
-    );
-  }
-  const { imageName, scale, offsetX, offsetY, rotationDeg } = value;
-  return { imageName, transform: { scale, rotationRad: rotationDeg / DEGREES, offsetX, offsetY } };
 }

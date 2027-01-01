@@ -1,7 +1,12 @@
-import { type ChangeEvent, type ReactNode, useId } from 'react';
+import { type ChangeEvent, type ReactNode, useEffect, useId, useRef } from 'react';
 
 /** A button that picks a file. */
-export function FileButton(props: { label: string; accept: string; onFile: (file: File) => void }) {
+export function FileButton(props: {
+  label: string;
+  accept: string;
+  disabled?: boolean;
+  onFile: (file: File) => void;
+}) {
   const onChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) props.onFile(file);
@@ -10,7 +15,13 @@ export function FileButton(props: { label: string; accept: string; onFile: (file
   return (
     <label className="menu-item file-button">
       {props.label}
-      <input type="file" className="visually-hidden" accept={props.accept} onChange={onChange} />
+      <input
+        type="file"
+        className="visually-hidden"
+        accept={props.accept}
+        disabled={props.disabled}
+        onChange={onChange}
+      />
     </label>
   );
 }
@@ -26,24 +37,39 @@ export function Field(props: { label: string; children: (id: string) => ReactNod
   );
 }
 
+/** A slider that shows each value as it moves, and settles on one when let go. */
 export function Slider(props: {
   label: string;
   value: number;
   max: number;
-  onChange: (value: number) => void;
+  disabled?: boolean;
+  onPreview: (value: number) => void;
+  onCommit: (value: number) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  const commit = useRef(props.onCommit);
+  commit.current = props.onCommit;
+  useEffect(() => {
+    const element = input.current;
+    // React's onChange follows every movement; the browser's own event marks the release.
+    const onRelease = () => element && commit.current(element.valueAsNumber);
+    element?.addEventListener('change', onRelease);
+    return () => element?.removeEventListener('change', onRelease);
+  }, []);
   return (
     <Field label={props.label}>
       {(id) => (
         <>
           <input
+            ref={input}
             id={id}
             type="range"
             min={0}
             max={props.max}
             step={0.01}
             value={props.value}
-            onChange={(event) => props.onChange(event.target.valueAsNumber)}
+            disabled={props.disabled}
+            onChange={(event) => props.onPreview(event.target.valueAsNumber)}
           />
           <output htmlFor={id}>{props.value.toFixed(2)}</output>
         </>

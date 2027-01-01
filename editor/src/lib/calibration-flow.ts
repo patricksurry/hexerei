@@ -1,20 +1,23 @@
 /**
  * The interactive two-point calibration: click Hex A on the scan, confirm its label, click Hex B,
- * confirm its label, and the transform locks.
+ * confirm its label, and the two anchors lock the scan.
  */
 import type { Point } from '@hexmap/renderer';
-import { type Correspondence, type SimilarityTransform, solveCalibration } from './calibration';
+import { type Correspondence, solveCalibration } from './calibration';
+
+/** A spot on the scan, and the hex it shows. */
+export type LabelledAnchor = Correspondence & { label: string };
 
 export type CalibrationFlow =
   | { step: 'off' }
   /** Waiting for a click on the scan; Hex A is recorded once `first` is set. */
-  | { step: 'click'; first?: Correspondence; error?: string }
+  | { step: 'click'; first?: LabelledAnchor; error?: string }
   /** Waiting for the label of the hex clicked at `image`. */
   | {
       step: 'label';
       image: Point;
       suggestedLabel: string;
-      first?: Correspondence;
+      first?: LabelledAnchor;
       error?: string;
     };
 
@@ -39,15 +42,17 @@ export function confirmLabel(
   flow: CalibrationFlow,
   label: string,
   centerOf: (label: string) => Point | undefined
-): { flow: CalibrationFlow; transform?: SimilarityTransform } {
+): { flow: CalibrationFlow; anchors?: LabelledAnchor[] } {
   if (flow.step !== 'label') return { flow };
   const trimmed = label.trim();
   const world = centerOf(trimmed);
   if (!world) return { flow: { ...flow, error: `No hex ${trimmed} on this map` } };
-  const anchor = { image: flow.image, world };
+  const anchor = { label: trimmed, image: flow.image, world };
   if (!flow.first) return { flow: { step: 'click', first: anchor } };
   try {
-    return { flow: cancelCalibration(), transform: solveCalibration(flow.first, anchor) };
+    // Throws unless the two are distinct.
+    solveCalibration(flow.first, anchor);
+    return { flow: cancelCalibration(), anchors: [flow.first, anchor] };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { flow: { step: 'click', first: flow.first, error: message } };

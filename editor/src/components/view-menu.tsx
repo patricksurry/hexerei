@@ -1,39 +1,56 @@
-import type { DetailLevel, GridMode } from '@hexmap/renderer';
-import type { ViewSettings } from '../lib/session';
-import { defaultKnobs, EDITOR_STYLES, isEditorStyleId, type StyleKnobs } from '../lib/styles';
+import type { DetailLevel } from '@hexmap/renderer';
+import {
+  EDITOR_STYLES,
+  type EditorStyleId,
+  GRID_MODES,
+  isEditorStyleId,
+  type StyleKnobs,
+  XRAY_STYLE_ID,
+} from '../lib/styles';
 import { Field, Slider } from './controls';
 import { Menu } from './menu';
 
 const DETAIL_LEVELS: readonly DetailLevel[] = ['auto', 'overview', 'operational', 'tactical'];
-const GRID_MODES: readonly GridMode[] = ['full', 'ticks', 'dots', 'none'];
 const SEED_RANGE = 10_000;
 
 export interface ViewMenuProps {
-  view: ViewSettings;
-  /** The knobs in effect, which X-Ray comparison overrides. */
+  /** The style shown, which is X-Ray or the map's own. */
+  styleId: EditorStyleId;
+  onStyleChange: (id: EditorStyleId) => void;
   knobs: StyleKnobs;
-  onViewChange: (changes: Partial<ViewSettings>) => void;
+  /** Shows knobs without keeping them, while a slider moves. */
+  onKnobsPreview: (knobs: StyleKnobs) => void;
+  onKnobsChange: (knobs: StyleKnobs) => void;
+  /** False while the YAML, which holds the style, is broken. */
+  editable: boolean;
+  detail: DetailLevel;
+  onDetailChange: (detail: DetailLevel) => void;
   /** Bold coordinate pills over the map while editing (never exported). */
   loudLabels: boolean;
   onLoudLabelsChange: (on: boolean) => void;
 }
 
-/** How the map is drawn; none of it changes the YAML. */
-export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps) {
-  const set = (changes: Partial<StyleKnobs>) => onViewChange({ knobs: { ...knobs, ...changes } });
+const SLIDERS = [
+  ['Region noise', 'regionNoise', 0.5],
+  ['Path relaxation', 'pathRelaxation', 1],
+  ['River meander', 'riverMeander', 0.5],
+] as const;
+
+/** How the map is drawn. Its style and knobs are kept in the YAML; the rest is for viewing. */
+export function ViewMenu({ styleId, knobs, editable, ...props }: ViewMenuProps) {
+  const set = (changes: Partial<StyleKnobs>) => props.onKnobsChange({ ...knobs, ...changes });
+  // X-Ray is a way of checking the map, with settings of its own.
+  const locked = !editable || styleId === XRAY_STYLE_ID;
   return (
     <Menu label="View">
       <Field label="Style">
         {(id) => (
           <select
             id={id}
-            value={view.styleId}
+            value={styleId}
+            disabled={!editable}
             onChange={(event) => {
-              if (isEditorStyleId(event.target.value))
-                onViewChange({
-                  styleId: event.target.value,
-                  knobs: defaultKnobs(event.target.value),
-                });
+              if (isEditorStyleId(event.target.value)) props.onStyleChange(event.target.value);
             }}
           >
             {EDITOR_STYLES.map((style) => (
@@ -48,10 +65,8 @@ export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps)
         {(id) => (
           <select
             id={id}
-            value={view.detail}
-            onChange={(event) =>
-              onViewChange({ detail: DETAIL_LEVELS[event.target.selectedIndex] })
-            }
+            value={props.detail}
+            onChange={(event) => props.onDetailChange(DETAIL_LEVELS[event.target.selectedIndex])}
           >
             {DETAIL_LEVELS.map((level) => (
               <option key={level}>{level}</option>
@@ -64,6 +79,7 @@ export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps)
           <select
             id={id}
             value={knobs.gridMode}
+            disabled={locked}
             onChange={(event) => set({ gridMode: GRID_MODES[event.target.selectedIndex] })}
           >
             {GRID_MODES.map((mode) => (
@@ -72,24 +88,17 @@ export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps)
           </select>
         )}
       </Field>
-      <Slider
-        label="Region noise"
-        value={knobs.regionNoise}
-        max={0.5}
-        onChange={(regionNoise) => set({ regionNoise })}
-      />
-      <Slider
-        label="Path relaxation"
-        value={knobs.pathRelaxation}
-        max={1}
-        onChange={(pathRelaxation) => set({ pathRelaxation })}
-      />
-      <Slider
-        label="River meander"
-        value={knobs.riverMeander}
-        max={0.5}
-        onChange={(riverMeander) => set({ riverMeander })}
-      />
+      {SLIDERS.map(([label, knob, max]) => (
+        <Slider
+          key={knob}
+          label={label}
+          value={knobs[knob]}
+          max={max}
+          disabled={locked}
+          onPreview={(value) => props.onKnobsPreview({ ...knobs, [knob]: value })}
+          onCommit={(value) => set({ [knob]: value })}
+        />
+      ))}
       <Field label="Seed">
         {(id) => (
           <>
@@ -97,6 +106,7 @@ export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps)
               id={id}
               type="number"
               value={knobs.seed}
+              disabled={locked}
               onChange={(event) => {
                 if (Number.isFinite(event.target.valueAsNumber)) {
                   set({ seed: event.target.valueAsNumber });
@@ -105,6 +115,7 @@ export function ViewMenu({ view, knobs, onViewChange, ...props }: ViewMenuProps)
             />
             <button
               type="button"
+              disabled={locked}
               onClick={() => set({ seed: Math.floor(Math.random() * SEED_RANGE) })}
             >
               Randomize

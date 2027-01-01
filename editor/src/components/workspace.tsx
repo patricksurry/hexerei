@@ -1,4 +1,4 @@
-import { buildRenderGraph, renderSvg } from '@hexmap/renderer';
+import { type BuiltInStyleId, buildRenderGraph, renderSvg } from '@hexmap/renderer';
 import {
   type CSSProperties,
   type FormEvent,
@@ -12,17 +12,26 @@ import { useDebouncedValue } from '../hooks/use-debounced-value';
 import { useFileShortcuts } from '../hooks/use-file-shortcuts';
 import { useHexmapDocument } from '../hooks/use-hexmap-document';
 import { useMapEditing } from '../hooks/use-map-editing';
+import { useMapExtension } from '../hooks/use-map-extension';
 import type { SessionApi, SessionChange } from '../hooks/use-session';
 import { useUnderlay } from '../hooks/use-underlay';
 import type { CalibrationFlow } from '../lib/calibration-flow';
 import type { HexmapDiagnostic } from '../lib/diagnostics';
 import { svgToPng } from '../lib/export-image';
 import { isTypingTarget } from '../lib/keys';
+import { writeStyle, writeUnderlay } from '../lib/map-extension';
 import { droppedFile, type OpenedFile, toOpenedFile } from '../lib/map-files';
 import { featureHighlight, parseViewBox } from '../lib/map-geometry';
-import { baseNameOf, type MapSession, type ScanState, type ViewSettings } from '../lib/session';
-import { defaultKnobs, styleFor, XRAY_STYLE_ID } from '../lib/styles';
+import { baseNameOf, type MapSession, type ViewSettings } from '../lib/session';
+import {
+  defaultKnobs,
+  type EditorStyleId,
+  type StyleKnobs,
+  styleFor,
+  XRAY_STYLE_ID,
+} from '../lib/styles';
 import { downloadFile } from '../utils/download';
+import { FileButton } from './controls';
 import { FileMenu } from './file-menu';
 import { MapStage } from './map-stage';
 import { PaneDivider } from './pane-divider';
@@ -34,6 +43,8 @@ import { YamlEditor } from './yaml-editor';
 
 /** Zooming pauses this long before the level of detail follows it. */
 const DETAIL_DELAY_MS = 200;
+/** The style of a map that names none. */
+const DEFAULT_PACK: BuiltInStyleId = 'watercolor';
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -167,15 +178,26 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     (change: SessionChange) => updateSession(change, id),
     [updateSession, id]
   );
-  const { styleId, knobs, detail, compare, opacity } = session.view;
+  const { xray, detail, compare, opacity } = session.view;
+  const extension = useMapExtension(session.draft);
+  const { editable } = extension;
+  const packId = extension.style.pack ?? DEFAULT_PACK;
+  const knobs = useMemo(
+    () => ({ ...defaultKnobs(packId), ...extension.style.knobs }),
+    [packId, extension.style]
+  );
+  const [previewKnobs, setPreviewKnobs] = useState<StyleKnobs>();
   const { analysis, model } = useHexmapDocument(session.draft);
   const setView = (changes: Partial<ViewSettings>) =>
     update(({ view }) => ({ view: { ...view, ...changes } }));
-  const setScan = useCallback(
-    (next: (scan: ScanState | undefined) => ScanState | undefined) =>
-      update(({ scan }) => ({ scan: next(scan) })),
-    [update]
-  );
+  const setStyle = (pack: BuiltInStyleId, next: StyleKnobs) => {
+    setPreviewKnobs(undefined);
+    update(({ draft }) => ({ draft: writeStyle(draft, pack, next) }));
+  };
+  const onStyleChange = (next: EditorStyleId) => {
+    setView({ xray: next === XRAY_STYLE_ID });
+    if (next !== XRAY_STYLE_ID && next !== packId) setStyle(next, defaultKnobs(next));
+  };
   const [stageScale, setStageScale] = useState(1);
   const [loudLabels, setLoudLabels] = useState(false);
   const [yamlHidden, setYamlHidden] = useState(false);
@@ -183,15 +205,23 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   const renderScale = useDebouncedValue(stageScale, DETAIL_DELAY_MS);
 
   const graph = useMemo(() => model && buildRenderGraph(model), [model]);
-  const underlay = useUnderlay(graph, session.scan, setScan, setMessage);
+  const underlay = useUnderlay({
+    graph,
+    scan: session.scan,
+    setScan: (scan) => update({ scan }),
+    hint: extension.underlay,
+    setHint: (hint) => update(({ draft }) => ({ draft: writeUnderlay(draft, hint) })),
+    editable,
+    report: setMessage,
+  });
   useFileDrop(underlay.load, api.openFile);
 
-  // Comparing in X-ray mode borrows the audit style, leaving the chosen style as it was.
-  const xrayForced = underlay.underlay !== undefined && compare === 'xray';
-  const renderStyleId = xrayForced ? XRAY_STYLE_ID : styleId;
+  // X-Ray, chosen as the style or to compare, leaves the map's own style as it was.
+  const isXray = xray || (underlay.underlay !== undefined && compare === 'xray');
+  const renderStyleId = isXray ? XRAY_STYLE_ID : packId;
   const renderKnobs = useMemo(
-    () => (xrayForced ? defaultKnobs(XRAY_STYLE_ID) : knobs),
-    [xrayForced, knobs]
+    () => (isXray ? defaultKnobs(XRAY_STYLE_ID) : (previewKnobs ?? knobs)),
+    [isXray, previewKnobs, knobs]
   );
   const style = useMemo(() => styleFor(renderStyleId, renderKnobs), [renderStyleId, renderKnobs]);
   const { svg, ms } = useMemo(() => {
@@ -250,15 +280,20 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           onExportPng={onExportPng}
         />
         <ViewMenu
-          view={session.view}
+          styleId={renderStyleId}
+          onStyleChange={onStyleChange}
           knobs={renderKnobs}
-          onViewChange={setView}
+          onKnobsPreview={setPreviewKnobs}
+          onKnobsChange={(next) => setStyle(packId, next)}
+          editable={editable}
+          detail={detail}
+          onDetailChange={(next) => setView({ detail: next })}
           loudLabels={loudLabels}
           onLoudLabelsChange={setLoudLabels}
         />
         <UnderlayMenu
-          hasUnderlay={session.scan !== undefined}
-          calibrated={session.scan?.calibrated ?? false}
+          hasUnderlay={underlay.hasScan}
+          calibrated={underlay.calibrated}
           onLoadImage={underlay.load}
           onCalibrate={underlay.toggleCalibration}
           onClear={underlay.clear}
@@ -267,8 +302,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           opacity={opacity}
           onOpacityChange={(next) => setView({ opacity: next })}
           onNudge={underlay.nudge}
-          onSaveCalibration={underlay.saveCalibration}
-          onLoadCalibration={underlay.loadCalibration}
+          editable={editable}
         />
       </TitleBar>
       <main className="panes">
@@ -321,6 +355,19 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
               onChoose={editing.choose}
               onNewFeature={() => editing.startFeature('')}
             />
+          )}
+          {underlay.missing !== undefined && (
+            <div className="missing-scan">
+              <div className="stage-pill">
+                <span>{`This map's scan is ${underlay.missing}`}</span>
+                <FileButton
+                  label="Load it…"
+                  accept="image/*"
+                  disabled={!editable}
+                  onFile={underlay.load}
+                />
+              </div>
+            </div>
           )}
           {flow.step === 'label' && (
             <LabelPrompt flow={flow} onConfirm={underlay.confirm} onCancel={underlay.cancel} />

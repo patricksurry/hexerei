@@ -8,12 +8,7 @@ import * as download from '../utils/download';
 import { type SessionApi, useSession } from './use-session';
 
 const NAME = 'a.hexmap.yaml';
-const SCAN = {
-  image: new Blob(['x']),
-  name: 'scan.png',
-  transform: { scale: 2, rotationRad: 0, offsetX: 1, offsetY: 1 },
-  calibrated: true,
-};
+const SCAN = { image: new Blob(['x']), name: 'scan.png' };
 
 async function start(store: SessionStore = createMemorySessionStore()) {
   const report = vi.fn();
@@ -83,7 +78,7 @@ describe('starting and resuming', () => {
       api.update(({ view }) => ({
         draft: 'edited',
         scan: SCAN,
-        view: { ...view, styleId: 'classic' },
+        view: { ...view, xray: true },
       }))
     );
     const before = first.session();

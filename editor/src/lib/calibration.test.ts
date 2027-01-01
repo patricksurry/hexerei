@@ -4,11 +4,10 @@ import {
   applyNudge,
   type Correspondence,
   imageToWorld,
-  parseCalibration,
   type SimilarityTransform,
-  serializeCalibration,
   solveCalibration,
   toCssMatrix,
+  transformFrom,
   worldToImage,
 } from './calibration';
 
@@ -140,41 +139,23 @@ describe('toCssMatrix', () => {
   });
 });
 
-describe('sidecar JSON', () => {
-  const t: SimilarityTransform = { scale: 0.42, rotationRad: 0.05, offsetX: -3, offsetY: 7.5 };
+describe('transformFrom', () => {
+  const truth: SimilarityTransform = { scale: 2, rotationRad: 0.3, offsetX: 5, offsetY: -7 };
+  const centers: Record<string, Point> = { '0101': { x: 10, y: 20 }, '0505': { x: 300, y: 450 } };
+  const centerOf = (label: string) => centers[label];
+  const anchor = (label: string) => ({ label, image: scanOf(truth)(centers[label]) });
 
-  it('round-trips the transform and image name', () => {
-    const json = serializeCalibration(t, 'TRC5_Map_FINAL-150.jpg');
-    const parsed = parseCalibration(json);
-    expect(parsed.imageName).toBe('TRC5_Map_FINAL-150.jpg');
-    expect(parsed.transform.scale).toBeCloseTo(t.scale, 12);
-    expect(parsed.transform.rotationRad).toBeCloseTo(t.rotationRad, 12);
-    expect(parsed.transform.offsetX).toBe(t.offsetX);
-    expect(parsed.transform.offsetY).toBe(t.offsetY);
+  it('locks the scan onto two labelled hexes', () => {
+    const t = transformFrom([anchor('0101'), anchor('0505')], centerOf);
+    expect(t?.scale).toBeCloseTo(2, 9);
+    expect(t?.rotationRad).toBeCloseTo(0.3, 9);
+    expect(t?.offsetX).toBeCloseTo(5, 9);
   });
 
-  it('stores the rotation in degrees, as documented', () => {
-    const sidecar = JSON.parse(serializeCalibration({ ...t, rotationRad: Math.PI / 4 }, 'x.png'));
-    expect(Object.keys(sidecar).sort()).toEqual([
-      'imageName',
-      'offsetX',
-      'offsetY',
-      'rotationDeg',
-      'scale',
-    ]);
-    expect(sidecar.rotationDeg).toBeCloseTo(45, 12);
-  });
-
-  it.each([
-    ['not JSON', '{'],
-    ['not an object', '[]'],
-    ['missing a field', '{"imageName":"a","scale":1,"offsetX":0,"offsetY":0}'],
-    ['a non-positive scale', '{"imageName":"a","scale":0,"offsetX":0,"offsetY":0,"rotationDeg":0}'],
-    [
-      'a non-numeric offset',
-      '{"imageName":"a","scale":1,"offsetX":"0","offsetY":0,"rotationDeg":0}',
-    ],
-  ])('rejects %s', (_, json) => {
-    expect(() => parseCalibration(json)).toThrow(/calibration/i);
+  it('is undefined without two different anchors on the map', () => {
+    const a = anchor('0101');
+    expect(transformFrom([], centerOf)).toBeUndefined();
+    expect(transformFrom([a, { ...a, label: '9999' }], centerOf)).toBeUndefined();
+    expect(transformFrom([a, { ...anchor('0505'), image: a.image }], centerOf)).toBeUndefined();
   });
 });

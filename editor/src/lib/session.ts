@@ -4,23 +4,18 @@
  */
 import type { DetailLevel } from '@hexmap/renderer';
 import type { CompareMode } from '../components/map-stage';
-import type { SimilarityTransform } from './calibration';
 import { SAMPLE_MAPS } from './sample-maps';
-import { defaultKnobs, type EditorStyleId, type StyleKnobs } from './styles';
 
-/** A reference scan under the map, and where it sits. */
+/** A reference scan under the map; the map's YAML says where it sits. */
 export interface ScanState {
   image: Blob;
   name: string;
-  /** From scan pixels to world units. */
-  transform: SimilarityTransform;
-  /** False until two hexes lock the transform, or a calibration file is loaded. */
-  calibrated: boolean;
 }
 
+/** How the map is being looked at, as opposed to its own style, which is in the YAML. */
 export interface ViewSettings {
-  styleId: EditorStyleId;
-  knobs: StyleKnobs;
+  /** Shows the X-Ray / Audit style in place of the map's own. */
+  xray: boolean;
   detail: DetailLevel;
   compare: CompareMode;
   /** Opacity of the map over the scan in 'opacity' mode, 0..1. */
@@ -73,8 +68,7 @@ export function createSession(
     saved: text,
     openedAt: Date.now(),
     view: {
-      styleId: 'watercolor',
-      knobs: defaultKnobs('watercolor'),
+      xray: false,
       detail: 'auto',
       compare: 'opacity',
       opacity: 0.6,

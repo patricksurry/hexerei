@@ -7,12 +7,7 @@ import { createIdbSessionStore, createMemorySessionStore } from './session-store
 
 // jsdom's Blob does not survive structuredClone; Node's does, as browsers' do.
 const image = new NodeBlob(['pixels'], { type: 'image/png' }) as unknown as Blob;
-const scan: ScanState = {
-  image,
-  name: 'scan.png',
-  transform: { scale: 2, rotationRad: 0.1, offsetX: 3, offsetY: 4 },
-  calibrated: true,
-};
+const scan: ScanState = { image, name: 'scan.png' };
 
 function session(changes: Partial<MapSession> = {}): MapSession {
   return { ...newMapSession(), ...changes };
@@ -34,11 +29,7 @@ describe.each([
     await store.put(original);
     const loaded = await store.load(original.id);
     expect({ ...loaded, scan: undefined }).toEqual({ ...original, scan: undefined });
-    expect(loaded?.scan).toMatchObject({
-      name: 'scan.png',
-      transform: scan.transform,
-      calibrated: true,
-    });
+    expect(loaded?.scan?.name).toBe('scan.png');
     expect(await loaded?.scan?.image.text()).toBe('pixels');
   });
 

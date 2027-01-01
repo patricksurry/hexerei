@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { imageToWorld } from './calibration';
 import {
   type CalibrationFlow,
   cancelCalibration,
@@ -37,35 +36,31 @@ describe('calibration flow', () => {
   it('records Hex A and waits for Hex B', () => {
     expect(anchorA()).toEqual({
       step: 'click',
-      first: { image: { x: 10, y: 20 }, world: { x: 100, y: 200 } },
+      first: { label: '0305', image: { x: 10, y: 20 }, world: { x: 100, y: 200 } },
     });
   });
 
   it('keeps asking when the label is not a hex of the map', () => {
     const flow = clickScan(startCalibration(), { x: 10, y: 20 }, '0305');
     const result = confirmLabel(flow, ' 9999 ', centerOf);
-    expect(result.transform).toBeUndefined();
+    expect(result.anchors).toBeUndefined();
     expect(result.flow).toMatchObject({ step: 'label', error: 'No hex 9999 on this map' });
   });
 
-  it('locks the transform once Hex B is labelled', () => {
+  it('gives both anchors once Hex B is labelled', () => {
     const flow = clickScan(anchorA(), { x: 210, y: 120 }, '');
-    const result = confirmLabel(flow, '2942', centerOf);
+    const result = confirmLabel(flow, ' 2942 ', centerOf);
     expect(result.flow).toEqual({ step: 'off' });
-    const t = result.transform;
-    if (!t) throw new Error('no transform');
-    const a = imageToWorld(t, { x: 10, y: 20 });
-    const b = imageToWorld(t, { x: 210, y: 120 });
-    expect(a.x).toBeCloseTo(100, 9);
-    expect(a.y).toBeCloseTo(200, 9);
-    expect(b.x).toBeCloseTo(2100, 9);
-    expect(b.y).toBeCloseTo(1200, 9);
+    expect(result.anchors).toMatchObject([
+      { label: '0305', image: { x: 10, y: 20 } },
+      { label: '2942', image: { x: 210, y: 120 } },
+    ]);
   });
 
   it('refuses Hex B on the same hex as Hex A', () => {
     const flow = clickScan(anchorA(), { x: 210, y: 120 }, '');
     const result = confirmLabel(flow, '0305', centerOf);
-    expect(result.transform).toBeUndefined();
+    expect(result.anchors).toBeUndefined();
     expect(result.flow).toMatchObject({ step: 'click', error: expect.stringMatching(/distinct/) });
   });
 

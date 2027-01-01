@@ -22,7 +22,8 @@ function editorView(): EditorView {
 
 const stage = () => screen.getByTestId('map-stage');
 const statusBar = () => screen.getByRole('status', { name: 'Map status' });
-const svgTitle = () => stage().querySelector('.map-svg svg > title')?.textContent;
+const svgTitle = () =>
+  screen.queryByTestId('map-stage')?.querySelector('.map-svg svg > title')?.textContent;
 const select = (name: string) => screen.getByRole('combobox', { name }) as HTMLSelectElement;
 
 const bfmGraph = buildRenderGraph(MapModel.load(SAMPLE_MAPS[0].yaml));
@@ -81,7 +82,8 @@ function type(text: string) {
 /** Starts the editor and waits for its map. */
 async function openApp(store = createMemorySessionStore()) {
   const view = render(<App store={store} />);
-  await screen.findByTestId('map-stage');
+  // The map is drawn just after its stage appears.
+  await waitFor(() => expect(svgTitle()).toBeDefined());
   return { ...view, store };
 }
 
@@ -121,6 +123,24 @@ function choose(menu: 'File' | 'View' | 'Underlay', item: string | RegExp) {
   openMenu(menu);
   fireEvent.click(screen.getByRole('button', { name: item }));
 }
+
+/** Drags a slider: the browser sends input while it moves, and change on release. */
+function slide(name: string, ...values: string[]) {
+  const slider = screen.getByLabelText(name);
+  for (const value of values) fireEvent.input(slider, { target: { value } });
+  act(() => void slider.dispatchEvent(new Event('change', { bubbles: true })));
+}
+
+const mapMarkup = () => stage().querySelector('.map-svg')?.innerHTML;
+const BFM = SAMPLE_MAPS[0].yaml;
+const CALIBRATED = `${BFM}extensions:
+  hexerei:
+    underlay:
+      image: ../images/bfm-scan.jpg
+      anchors:
+        "1701": [100, 100]
+        "3010": [1100, 800]
+`;
 
 const unsavedMark = () => screen.queryByRole('img', { name: 'Unsaved changes' });
 
@@ -182,7 +202,7 @@ describe('App', () => {
     const before = stage().querySelector('.map-svg')?.innerHTML;
     fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '4242' } });
     expect(stage().querySelector('.map-svg')?.innerHTML).not.toBe(before);
-    fireEvent.change(screen.getByLabelText('Region noise'), { target: { value: '0' } });
+    slide('Region noise', '0');
     fireEvent.change(select('Grid'), { target: { value: 'none' } });
     fireEvent.change(select('Detail'), { target: { value: 'tactical' } });
     expect(select('Detail').value).toBe('tactical');
@@ -466,9 +486,71 @@ describe('App', () => {
     expect(await screen.findByText('No recent maps')).toBeInTheDocument();
   });
 
+  describe('style in the YAML', () => {
+    it('writes nothing when a map is opened or looked at', async () => {
+      await openApp();
+      openMenu('View');
+      fireEvent.change(select('Style'), { target: { value: 'xray' } });
+      fireEvent.change(select('Detail'), { target: { value: 'tactical' } });
+      expect(yamlText()).toBe(BFM);
+      expect(unsavedMark()).toBeNull();
+    });
+
+    it('writes a chosen style, which undo takes back', async () => {
+      await openApp();
+      openMenu('View');
+      fireEvent.change(select('Style'), { target: { value: 'classic' } });
+      expect(yamlText()).toBe(`${BFM}extensions:\n  hexerei:\n    style:\n      pack: classic\n`);
+      expect(select('Style').value).toBe('classic');
+      act(() => void undo(editorView()));
+      expect(yamlText()).toBe(BFM);
+      expect(select('Style').value).toBe('watercolor');
+    });
+
+    it('follows the style typed in the YAML', async () => {
+      await openApp();
+      openMenu('View');
+      type(`${BFM}extensions: { hexerei: { style: { pack: topographic, grid: dots } } }\n`);
+      expect([select('Style').value, select('Grid').value]).toEqual(['topographic', 'dots']);
+    });
+
+    it('previews a slider while it moves, and writes it once let go', async () => {
+      await openApp();
+      openMenu('View');
+      const before = mapMarkup();
+      fireEvent.input(screen.getByLabelText('River meander'), { target: { value: '0.4' } });
+      expect(mapMarkup()).not.toBe(before);
+      expect(yamlText()).toBe(BFM);
+      slide('River meander', '0.3', '0.45');
+      expect(yamlText()).toContain('river_meander: 0.45');
+      act(() => void undo(editorView()));
+      expect(yamlText()).toBe(BFM);
+      expect(mapMarkup()).toBe(before);
+    });
+
+    it('keeps the last good style, and locks its controls, while the YAML is broken', async () => {
+      await openApp();
+      openMenu('View');
+      fireEvent.change(select('Style'), { target: { value: 'classic' } });
+      type(`${yamlText()}oops: [`);
+      expect(select('Style').value).toBe('classic');
+      expect(select('Style')).toBeDisabled();
+      expect(screen.getByLabelText('Seed')).toBeDisabled();
+      expect(select('Detail')).toBeEnabled();
+    });
+
+    it('locks the knobs in X-Ray, which has its own', async () => {
+      await openApp();
+      openMenu('View');
+      fireEvent.change(select('Style'), { target: { value: 'xray' } });
+      expect(screen.getByLabelText('Region noise')).toBeDisabled();
+      expect(select('Style')).toBeEnabled();
+    });
+  });
+
   describe('reference scan', () => {
-    function loadScan() {
-      const file = new File(['jpeg'], 'bfm-scan.jpg', { type: 'image/jpeg' });
+    function loadScan(name = 'bfm-scan.jpg') {
+      const file = new File(['jpeg'], name, { type: 'image/jpeg' });
       openMenu('Underlay');
       fireEvent.change(screen.getByLabelText('Load Image…'), { target: { files: [file] } });
     }
@@ -489,6 +571,7 @@ describe('App', () => {
       choose('Underlay', 'Clear');
       expect(stage().querySelector('.underlay-layer')).toBeNull();
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:scan');
+      expect(yamlText()).toBe(BFM);
     });
 
     it('calibrates from two hexes', async () => {
@@ -510,13 +593,15 @@ describe('App', () => {
       }
       expect(statusBar()).toHaveTextContent('Scan calibrated');
       expect(screen.queryByRole('form', { name: 'Hex label' })).toBeNull();
-      // Nudges and the sidecar become available once locked.
+      const anchors = () =>
+        [...yamlText().matchAll(/"(1701|3010)": \[([\d.-]+), ([\d.-]+)\]/g)].map(([, ...a]) => a);
+      const before = anchors();
+      expect(before.map(([label]) => label)).toEqual(['1701', '3010']);
+      // The scan moves right, so each hex is further left on it.
       choose('Underlay', 'Nudge right');
-      fireEvent.click(screen.getByRole('button', { name: 'Rotate clockwise' }));
-      const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
-      fireEvent.click(screen.getByRole('button', { name: 'Save Calibration…' }));
-      expect(saved.mock.calls[0][1]).toBe('bfm-scan.calibration.json');
-      expect(JSON.parse(String(saved.mock.calls[0][0])).imageName).toBe('bfm-scan.jpg');
+      const after = anchors();
+      expect(Number(after[0][1])).toBeLessThan(Number(before[0][1]));
+      expect(after[0][2]).toBe(before[0][2]);
     });
 
     it('fits a newly loaded scan to the width of the map', async () => {
@@ -531,31 +616,47 @@ describe('App', () => {
       expect(scale).toBeCloseTo(width / 1000, 9);
     });
 
-    it('loads a calibration file, and reports a broken one', async () => {
+    it('names the scan of a map that is not here, and lines it up once loaded', async () => {
       await openApp();
-      loadScan();
-      const sidecar = JSON.stringify({
-        imageName: 'bfm-scan.jpg',
-        scale: 0.5,
-        offsetX: 10,
-        offsetY: 20,
-        rotationDeg: 0,
+      type(CALIBRATED);
+      expect(screen.getByText("This map's scan is bfm-scan.jpg")).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Load it…'), {
+        target: { files: [new File(['jpeg'], 'bfm-scan.jpg', { type: 'image/jpeg' })] },
       });
-      const upload = (text: string) =>
-        fireEvent.change(screen.getByLabelText('Load Calibration…'), {
-          target: { files: [new File([text], 'bfm-scan.calibration.json')] },
-        });
-      upload(sidecar);
-      await waitFor(() =>
-        expect(statusBar()).toHaveTextContent('Calibration for bfm-scan.jpg loaded')
-      );
-      const image = stage().querySelector('.underlay-layer img') as HTMLImageElement;
-      expect(image.style.transform).toContain('matrix(0.5, 0, 0, 0.5, 10, 20)');
+      expect(screen.queryByText("This map's scan is bfm-scan.jpg")).toBeNull();
+      expect(yamlText()).toBe(CALIBRATED);
+      const image = screen.getByAltText('Reference scan bfm-scan.jpg');
+      const [cos, sin] = (image.style.transform.match(/matrix\((.+)\)/)?.[1] ?? '')
+        .split(', ')
+        .map(Number);
+      const [a, b] = [centerOf('1701'), centerOf('3010')];
+      const expected = Math.hypot(b.x - a.x, b.y - a.y) / Math.hypot(1000, 700);
+      expect(Math.hypot(cos, sin)).toBeCloseTo(expected, 6);
+      openMenu('Underlay');
       expect(screen.getByRole('button', { name: 'Nudge left' })).toBeInTheDocument();
-      upload('{');
+    });
+
+    it('drops the anchors of another scan, and undoing brings back its name', async () => {
+      await openApp();
+      type(CALIBRATED);
+      loadScan('other.jpg');
+      expect(yamlText()).toContain('image: other.jpg');
+      expect(yamlText()).not.toContain('anchors');
+      act(() => void undo(editorView()));
+      expect(yamlText()).toBe(CALIBRATED);
+      // The scan in hand is not the one these anchors belong to.
+      expect(stage().querySelector('.underlay-layer')).toBeNull();
+      expect(screen.getByText("This map's scan is bfm-scan.jpg")).toBeInTheDocument();
+    });
+
+    it('does not take a scan while the YAML is broken', async () => {
+      await openApp();
+      type(`${BFM}oops: [`);
+      dropFile(new File(['jpeg'], 'bfm-scan.jpg', { type: 'image/jpeg' }));
       await waitFor(() =>
-        expect(statusBar()).toHaveTextContent('Calibration file is not valid JSON')
+        expect(statusBar()).toHaveTextContent('Fix the YAML before changing the scan')
       );
+      expect(stage().querySelector('.underlay-layer')).toBeNull();
     });
 
     it('rejects a label that is not on the map', async () => {
@@ -575,24 +676,21 @@ describe('App', () => {
 
     it('comes back after a reload with its calibration, the draft and the style', async () => {
       const { store, unmount } = await openApp();
-      type(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      type(CALIBRATED);
       openMenu('View');
       fireEvent.change(select('Style'), { target: { value: 'classic' } });
       loadScan();
-      const sidecar = { imageName: 'x', scale: 0.5, offsetX: 10, offsetY: 20, rotationDeg: 0 };
-      fireEvent.change(screen.getByLabelText('Load Calibration…'), {
-        target: { files: [new File([JSON.stringify(sidecar)], 'x.json')] },
-      });
-      await waitFor(() => expect(statusBar()).toHaveTextContent('Calibration for x loaded'));
+      const placed = screen.getByAltText('Reference scan bfm-scan.jpg').style.transform;
+      const draft = yamlText();
       await act(async () => void window.dispatchEvent(new Event('pagehide')));
       unmount();
 
       await openApp(store);
-      expect(yamlText()).toBe(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      expect(yamlText()).toBe(draft);
       openMenu('View');
       expect(select('Style').value).toBe('classic');
-      const image = (await screen.findByAltText('Reference scan bfm-scan.jpg')) as HTMLImageElement;
-      expect(image.style.transform).toContain('matrix(0.5, 0, 0, 0.5, 10, 20)');
+      const image = await screen.findByAltText('Reference scan bfm-scan.jpg');
+      expect(image.style.transform).toBe(placed);
     });
   });
 });

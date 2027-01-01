@@ -31,14 +31,18 @@ export interface UnderlayMenuProps {
   opacity: number;
   onOpacityChange: (opacity: number) => void;
   onNudge: (nudge: CalibrationNudge) => void;
-  onSaveCalibration: () => void;
-  onLoadCalibration: (file: File) => void;
+  /** False while the YAML, which says where the scan lies, is broken. */
+  editable: boolean;
 }
 
 function ScanControls(props: UnderlayMenuProps) {
   return (
     <>
-      <MenuItem label="Calibrate (2-point)" onSelect={props.onCalibrate} />
+      <MenuItem
+        label="Calibrate (2-point)"
+        disabled={!props.editable}
+        onSelect={props.onCalibrate}
+      />
       <fieldset className="segmented">
         <legend className="visually-hidden">Compare</legend>
         {COMPARE_MODES.map(([mode, label]) => (
@@ -72,6 +76,7 @@ function ScanControls(props: UnderlayMenuProps) {
               type="button"
               aria-label={label}
               title={label}
+              disabled={!props.editable}
               onClick={() => props.onNudge(nudge)}
             >
               {glyph}
@@ -80,15 +85,7 @@ function ScanControls(props: UnderlayMenuProps) {
         </div>
       )}
       <hr />
-      {props.calibrated && (
-        <MenuItem label="Save Calibration…" onSelect={props.onSaveCalibration} />
-      )}
-      <FileButton
-        label="Load Calibration…"
-        accept=".json,application/json"
-        onFile={props.onLoadCalibration}
-      />
-      <MenuItem label="Clear" onSelect={props.onClear} />
+      <MenuItem label="Clear" disabled={!props.editable} onSelect={props.onClear} />
     </>
   );
 }
@@ -97,7 +94,12 @@ function ScanControls(props: UnderlayMenuProps) {
 export function UnderlayMenu(props: UnderlayMenuProps) {
   return (
     <Menu label="Underlay">
-      <FileButton label="Load Image…" accept="image/*" onFile={props.onLoadImage} />
+      <FileButton
+        label="Load Image…"
+        accept="image/*"
+        disabled={!props.editable}
+        onFile={props.onLoadImage}
+      />
       {props.hasUnderlay && <ScanControls {...props} />}
     </Menu>
   );

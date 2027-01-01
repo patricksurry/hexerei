@@ -1,4 +1,5 @@
 import { startCompletion } from '@codemirror/autocomplete';
+import { isolateHistory } from '@codemirror/commands';
 import { yaml } from '@codemirror/lang-yaml';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { type Diagnostic, lintGutter, setDiagnostics } from '@codemirror/lint';
@@ -127,7 +128,11 @@ export function YamlEditor({
   useEffect(() => {
     const editor = view.current;
     if (!editor || editor.state.doc.toString() === value) return;
-    editor.dispatch({ changes: minimalChange(editor.state.doc.toString(), value) });
+    editor.dispatch({
+      changes: minimalChange(editor.state.doc.toString(), value),
+      // An edit made on the map or in a menu is undone by itself, not with the typing before it.
+      annotations: isolateHistory.of('full'),
+    });
   }, [value]);
 
   useEffect(() => {
