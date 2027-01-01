@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editModeOf, horizontalStep, isTypingTarget } from './keys';
+import { editModeOf, fileCommandOf, horizontalStep, isTypingTarget } from './keys';
 
 describe('horizontalStep', () => {
   it('is -1 for left, 1 for right and 0 for any other key', () => {
@@ -45,5 +45,23 @@ describe('isTypingTarget', () => {
   it('is false for anything else', () => {
     expect(isTypingTarget(document.createElement('button'))).toBe(false);
     expect(isTypingTarget(null)).toBe(false);
+  });
+});
+
+describe('fileCommandOf', () => {
+  const plain = { key: '', altKey: false, shiftKey: false, metaKey: false, ctrlKey: false };
+
+  it.each([
+    [{ key: 's', metaKey: true }, true, 'save'],
+    [{ key: 'S', metaKey: true, shiftKey: true }, true, 'save-as'],
+    [{ key: 'o', metaKey: true }, true, 'open'],
+    [{ key: 's', ctrlKey: true }, false, 'save'],
+    // The Mac's Ctrl+O belongs to the text editor.
+    [{ key: 'o', ctrlKey: true }, true, undefined],
+    [{ key: 'O', metaKey: true, shiftKey: true }, true, undefined],
+    [{ key: 's', metaKey: true, altKey: true }, true, undefined],
+    [{ key: 's' }, true, undefined],
+  ])('reads %o (Mac: %s) as %s', (keys, mac, expected) => {
+    expect(fileCommandOf({ ...plain, ...keys }, mac)).toBe(expected);
   });
 });

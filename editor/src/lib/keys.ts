@@ -33,3 +33,21 @@ export function isTypingTarget(target: EventTarget | null): boolean {
     target.closest('[contenteditable="true"]') !== null
   );
 }
+
+export type FileCommand = 'open' | 'save' | 'save-as';
+
+export function isMac(): boolean {
+  return /mac/i.test(navigator.platform);
+}
+
+/** The file command these keys ask for, with Cmd on a Mac and Ctrl elsewhere. */
+export function fileCommandOf(
+  event: ModifierKeys & { key: string },
+  mac: boolean
+): FileCommand | undefined {
+  const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!mod || event.altKey) return undefined;
+  const key = event.key.toLowerCase();
+  if (key === 's') return event.shiftKey ? 'save-as' : 'save';
+  return key === 'o' && !event.shiftKey ? 'open' : undefined;
+}

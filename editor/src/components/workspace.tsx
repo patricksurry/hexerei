@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { useDebouncedValue } from '../hooks/use-debounced-value';
+import { useFileShortcuts } from '../hooks/use-file-shortcuts';
 import { useHexmapDocument } from '../hooks/use-hexmap-document';
 import { useMapEditing } from '../hooks/use-map-editing';
 import type { SessionApi } from '../hooks/use-session';
@@ -19,14 +20,16 @@ import { svgToPng } from '../lib/export-image';
 import { isTypingTarget } from '../lib/keys';
 import { droppedFile, type OpenedFile, toOpenedFile } from '../lib/map-files';
 import { featureHighlight, parseViewBox } from '../lib/map-geometry';
-import { SAMPLE_MAPS } from '../lib/sample-maps';
 import { baseNameOf, type MapSession, type ScanState, type ViewSettings } from '../lib/session';
-import { defaultKnobs, type EditorStyleId, styleFor, XRAY_STYLE_ID } from '../lib/styles';
+import { defaultKnobs, styleFor, XRAY_STYLE_ID } from '../lib/styles';
 import { downloadFile } from '../utils/download';
+import { FileMenu } from './file-menu';
 import { MapStage } from './map-stage';
 import { PaneDivider } from './pane-divider';
 import { StagePills } from './stage-pills';
-import { TopBar } from './top-bar';
+import { TitleBar } from './title-bar';
+import { UnderlayMenu } from './underlay-menu';
+import { ViewMenu } from './view-menu';
 import { YamlEditor } from './yaml-editor';
 
 /** Zooming pauses this long before the level of detail follows it. */
@@ -199,12 +202,15 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   });
   const { selected } = editing;
   useStageKeys(editing.clearSelection, () => setLoudLabels((on) => !on));
+  useFileShortcuts((command) => {
+    if (command === 'open') api.open();
+    else if (command === 'save') api.save();
+    else api.saveAs();
+  });
   const highlight = useMemo(
     () => graph && model && featureHighlight(graph, model.features[selected ?? -1]),
     [graph, model, selected]
   );
-
-  const onStyleChange = (id: EditorStyleId) => setView({ styleId: id, knobs: defaultKnobs(id) });
 
   const exportName = `${baseNameOf(session.name)}-${renderStyleId}`;
   const onExportPng = () => {
@@ -227,36 +233,35 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
 
   return (
     <div className="app">
-      <TopBar
-        maps={SAMPLE_MAPS}
-        fileName={session.name}
-        onMapChange={api.openExample}
-        onOpenYaml={api.open}
-        onSaveYaml={api.save}
-        onExportSvg={() => downloadFile(svg, `${exportName}.svg`, 'image/svg+xml')}
-        onExportPng={onExportPng}
-        styleId={styleId}
-        onStyleChange={onStyleChange}
-        detail={detail}
-        onDetailChange={(next) => setView({ detail: next })}
-        knobs={renderKnobs}
-        onKnobsChange={(next) => setView({ knobs: next })}
-        loudLabels={loudLabels}
-        onLoudLabelsChange={setLoudLabels}
-        hasUnderlay={underlay.underlay !== undefined}
-        calibrated={underlay.underlay?.calibrated ?? false}
-        calibrating={flow.step !== 'off'}
-        onLoadImage={underlay.load}
-        onCalibrate={underlay.toggleCalibration}
-        onClearUnderlay={underlay.clear}
-        compare={compare}
-        onCompareChange={(next) => setView({ compare: next })}
-        opacity={opacity}
-        onOpacityChange={(next) => setView({ opacity: next })}
-        onNudge={underlay.nudge}
-        onSaveCalibration={underlay.saveCalibration}
-        onLoadCalibration={underlay.loadCalibration}
-      />
+      <TitleBar session={session}>
+        <FileMenu
+          api={api}
+          session={session}
+          onExportSvg={() => downloadFile(svg, `${exportName}.svg`, 'image/svg+xml')}
+          onExportPng={onExportPng}
+        />
+        <ViewMenu
+          view={session.view}
+          knobs={renderKnobs}
+          onViewChange={setView}
+          loudLabels={loudLabels}
+          onLoudLabelsChange={setLoudLabels}
+        />
+        <UnderlayMenu
+          hasUnderlay={session.scan !== undefined}
+          calibrated={session.scan?.calibrated ?? false}
+          onLoadImage={underlay.load}
+          onCalibrate={underlay.toggleCalibration}
+          onClear={underlay.clear}
+          compare={compare}
+          onCompareChange={(next) => setView({ compare: next })}
+          opacity={opacity}
+          onOpacityChange={(next) => setView({ opacity: next })}
+          onNudge={underlay.nudge}
+          onSaveCalibration={underlay.saveCalibration}
+          onLoadCalibration={underlay.loadCalibration}
+        />
+      </TitleBar>
       <main className="panes">
         <section
           className={`yaml-pane${yamlHidden ? ' is-collapsed' : ''}`}

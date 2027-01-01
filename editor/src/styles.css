@@ -53,7 +53,6 @@ body {
 /* --- Controls ------------------------------------------------------------ */
 
 button,
-.button,
 select,
 input[type="number"] {
   font: inherit;
@@ -71,7 +70,6 @@ input[type="number"] {
 }
 
 button:hover,
-.button:hover,
 select:hover {
   background: #ffffff;
 }
@@ -82,7 +80,7 @@ button.is-active {
 }
 
 :focus-visible,
-.button:focus-within {
+.file-button:focus-within {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
@@ -111,22 +109,6 @@ button.is-active {
   border-bottom: 1px solid var(--rule);
 }
 
-.top-bar .group {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.top-bar .group + .group {
-  padding-left: 1.5rem;
-  border-left: 1px solid var(--table-deep);
-}
-
 .wordmark {
   font-weight: 600;
   font-size: 1.15rem;
@@ -134,51 +116,113 @@ button.is-active {
   margin-right: 0.6rem;
 }
 
-.knobs {
+.menu-bar {
+  display: flex;
+}
+
+.menu {
   position: relative;
 }
 
-.knobs summary {
-  list-style: none;
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  padding: 0.2rem 0.6rem;
-  cursor: pointer;
-  background: #f4f6f2;
+.menu-button {
+  border-color: transparent;
+  background: none;
 }
 
-.knobs summary::-webkit-details-marker {
-  display: none;
-}
-
-.knobs[open] summary {
+.menu-button[aria-expanded="true"] {
   background: var(--ink);
-  border-color: var(--ink);
   color: #f4f6f2;
 }
 
-.knobs-panel {
+.menu-panel {
   position: absolute;
   z-index: 10;
   top: calc(100% + 0.35rem);
   left: 0;
   display: grid;
-  gap: 0.55rem;
-  min-width: 18rem;
-  padding: 0.8rem;
+  gap: 0.3rem;
+  min-width: 17rem;
+  max-height: calc(100vh - var(--bar-height) - 1rem);
+  overflow-y: auto;
+  padding: 0.5rem;
   background: #f4f6f2;
   border: 1px solid var(--rule);
   box-shadow: 0 6px 18px rgb(28 42 57 / 18%);
 }
 
-.knobs-panel.nudges {
-  grid-template-columns: repeat(4, auto);
-  min-width: 0;
+.menu-panel hr {
+  width: 100%;
+  margin: 0.2rem 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
 }
 
-.knobs-panel.nudges .button,
-.knobs-panel.nudges button:not([aria-label]) {
-  grid-column: 1 / -1;
+.menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  width: 100%;
+  padding: 0.25rem 0.6rem;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--table-deep);
+}
+
+.menu-item:disabled {
+  color: var(--text-quiet);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.menu-item kbd {
+  font: inherit;
+  color: var(--text-quiet);
+}
+
+.submenu summary {
+  display: list-item;
+  list-style-position: inside;
+}
+
+.submenu > :not(summary) {
+  margin-left: 1rem;
+  width: calc(100% - 1rem);
+}
+
+.recent {
+  display: flex;
+}
+
+.recent button:last-child {
+  border: 0;
+  background: none;
+}
+
+.menu-note {
+  margin: 0;
+  padding: 0.25rem 0.6rem;
+  color: var(--text-quiet);
+}
+
+.nudges {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.3rem;
+  margin: 0 0.6rem;
+}
+
+.file-name {
+  color: var(--text-quiet);
+}
+
+.unsaved {
+  margin-left: 0.4rem;
 }
 
 .segmented {
@@ -514,4 +558,15 @@ button.is-active {
   .divider-handle {
     display: none;
   }
+}
+
+/* --- Controls inside menus ----------------------------------------------- */
+
+.menu-panel .field,
+.menu-panel .segmented {
+  margin: 0 0.6rem;
+}
+
+.menu-panel .field > label {
+  min-width: 6.5rem;
 }

@@ -109,6 +109,23 @@ async function openTinyFile(): Promise<FakeFile> {
   return file;
 }
 
+/** Opens one of the menus, unless it is open already. */
+function openMenu(name: 'File' | 'View' | 'Underlay') {
+  const button = screen.getByRole('button', { name });
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+}
+
+function choose(menu: 'File' | 'View' | 'Underlay', item: string | RegExp) {
+  openMenu(menu);
+  fireEvent.click(screen.getByRole('button', { name: item }));
+}
+
+const unsavedMark = () => screen.queryByRole('img', { name: 'Unsaved changes' });
+
+/** A file shortcut, pressed in the YAML editor; returns false once handled. */
+const pressCtrl = (key: string) =>
+  fireEvent.keyDown(document.querySelector('.cm-content') as HTMLElement, { key, ctrlKey: true });
+
 describe('App', () => {
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(STAGE.width);
@@ -130,13 +147,14 @@ describe('App', () => {
 
   it('switches between the sample maps', async () => {
     await openApp();
-    fireEvent.change(select('Map'), { target: { value: 'russian-campaign' } });
+    choose('File', 'The Russian Campaign');
     await waitFor(() => expect(svgTitle()).toBe('The Russian Campaign'));
     expect(editorView().state.doc.toString()).toContain('russian-campaign');
   });
 
   it('offers every style, detail level and grid mode', async () => {
     await openApp();
+    openMenu('View');
     const options = (name: string) => [...select(name).options].map((o) => o.text);
     expect(options('Style')).toEqual([
       'Watercolor & Ink',
@@ -150,6 +168,7 @@ describe('App', () => {
 
   it('renders the audit layer in the X-Ray style', async () => {
     await openApp();
+    openMenu('View');
     fireEvent.change(select('Style'), { target: { value: 'xray' } });
     expect(stage().querySelector('[data-plugin="audit"]')).not.toBeNull();
     expect(select('Grid').value).toBe('full');
@@ -157,6 +176,7 @@ describe('App', () => {
 
   it('re-renders when a knob changes', async () => {
     await openApp();
+    openMenu('View');
     const before = stage().querySelector('.map-svg')?.innerHTML;
     fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '4242' } });
     expect(stage().querySelector('.map-svg')?.innerHTML).not.toBe(before);
@@ -286,25 +306,29 @@ describe('App', () => {
   it('toggles loud labels with L or the toolbar, and leaves them out of the export', async () => {
     const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
     await openApp();
-    const toggle = screen.getByRole('button', { name: 'Labels+' });
+    const toggle = () => {
+      openMenu('View');
+      return screen.getByRole('button', { name: 'Labels+' });
+    };
     expect(stage().querySelector('.loud-labels')).toBeNull();
     fireEvent.keyDown(document.body, { key: 'l' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
     expect(stage().querySelector('.loud-labels')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Export SVG' }));
+    choose('File', 'SVG');
     expect(String(saved.mock.calls[0][0])).not.toContain('loud-labels');
-    fireEvent.click(toggle);
+    fireEvent.click(toggle());
     expect(stage().querySelector('.loud-labels')).toBeNull();
     // Typing an L in the YAML is just typing.
     fireEvent.keyDown(document.querySelector('.cm-content') as HTMLElement, { key: 'l' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('saves the YAML and exports the SVG', async () => {
     const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
     await openApp();
-    fireEvent.click(screen.getByRole('button', { name: 'Save YAML' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Export SVG' }));
+    choose('File', /^Save(?! As)/);
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    choose('File', 'SVG');
     expect(saved.mock.calls.map(([, name, type]) => [name, type])).toEqual([
       ['battle-for-moscow.hexmap.yaml', 'text/yaml'],
       ['battle-for-moscow-watercolor.svg', 'image/svg+xml'],
@@ -316,7 +340,7 @@ describe('App', () => {
     await openApp();
     const { handle } = fakeFileHandle('tiny.hexmap.yaml', TINY_YAML);
     vi.stubGlobal('showOpenFilePicker', async () => [handle]);
-    fireEvent.click(screen.getByRole('button', { name: 'Open YAML' }));
+    choose('File', /^Open…/);
     await waitFor(() => expect(yamlText()).toBe(TINY_YAML));
     expect(screen.getByText('tiny.hexmap.yaml')).toBeInTheDocument();
   });
@@ -361,7 +385,7 @@ describe('App', () => {
   it('does not undo into the previous map', async () => {
     await openApp();
     type('hexmap: "1.0"\n# mine\n');
-    fireEvent.change(select('Map'), { target: { value: 'russian-campaign' } });
+    choose('File', 'The Russian Campaign');
     await waitFor(() => expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml));
     act(() => void undo(editorView()));
     expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml);
@@ -371,14 +395,64 @@ describe('App', () => {
     await openApp();
     const file = await openTinyFile();
     type(`${TINY_YAML}# mine\n`);
-    fireEvent.click(screen.getByRole('button', { name: 'Save YAML' }));
+    choose('File', /^Save(?! As)/);
     await waitFor(() => expect(file.writes).toEqual([`${TINY_YAML}# mine\n`]));
+  });
+
+  it('saves with the keyboard from inside the YAML editor', async () => {
+    await openApp();
+    const file = await openTinyFile();
+    type(`${TINY_YAML}# mine\n`);
+    expect(pressCtrl('s')).toBe(false);
+    await waitFor(() => expect(file.writes).toEqual([`${TINY_YAML}# mine\n`]));
+  });
+
+  it('marks unsaved changes beside the name and in the tab title', async () => {
+    await openApp();
+    await openTinyFile();
+    expect(unsavedMark()).toBeNull();
+    expect(document.title).toBe('tiny.hexmap.yaml · hexerei');
+    type(`${TINY_YAML}# mine\n`);
+    expect(unsavedMark()).not.toBeNull();
+    expect(document.title).toBe('● tiny.hexmap.yaml · hexerei');
+    pressCtrl('s');
+    await waitFor(() => expect(unsavedMark()).toBeNull());
+  });
+
+  it('offers Revert only when there is something to go back to', async () => {
+    await openApp();
+    openMenu('File');
+    const revert = () => screen.getByRole('button', { name: 'Revert to Saved' });
+    expect(revert()).toBeDisabled();
+    type('hexmap: "1.0"\n');
+    expect(revert()).toBeEnabled();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(revert());
+    await waitFor(() => expect(yamlText()).toBe(SAMPLE_MAPS[0].yaml));
+  });
+
+  it('starts a new map, and reopens or removes the edited one from Open Recent', async () => {
+    await openApp();
+    openMenu('File');
+    expect(screen.getByText('No recent maps')).toBeInTheDocument();
+    type(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+    choose('File', 'New');
+    await waitFor(() => expect(svgTitle()).toBe('Untitled Map'));
+    const recent = 'battle-for-moscow.hexmap.yaml · unsaved';
+    choose('File', recent);
+    await waitFor(() => expect(yamlText()).toContain('# mine'));
+    choose('File', 'New');
+    await waitFor(() => expect(svgTitle()).toBe('Untitled Map'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    choose('File', 'Remove battle-for-moscow.hexmap.yaml');
+    expect(await screen.findByText('No recent maps')).toBeInTheDocument();
   });
 
   describe('reference scan', () => {
     function loadScan() {
       const file = new File(['jpeg'], 'bfm-scan.jpg', { type: 'image/jpeg' });
-      fireEvent.change(screen.getByLabelText('Load image'), { target: { files: [file] } });
+      openMenu('Underlay');
+      fireEvent.change(screen.getByLabelText('Load Image…'), { target: { files: [file] } });
     }
 
     it('loads under the map with compare controls, and clears', async () => {
@@ -394,7 +468,7 @@ describe('App', () => {
       expect(screen.getByRole('slider', { name: 'Swipe curtain' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('radio', { name: 'X-Ray' }));
       expect(stage().querySelector('[data-plugin="audit"]')).not.toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Clear underlay' }));
+      choose('Underlay', 'Clear');
       expect(stage().querySelector('.underlay-layer')).toBeNull();
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:scan');
     });
@@ -402,7 +476,7 @@ describe('App', () => {
     it('calibrates from two hexes', async () => {
       await openApp();
       loadScan();
-      fireEvent.click(screen.getByRole('button', { name: 'Calibrate (2-point)' }));
+      choose('Underlay', 'Calibrate (2-point)');
       expect(statusBar()).toHaveTextContent(
         'Step 1/2: Click any clearly labeled hex near one corner of the scan'
       );
@@ -419,10 +493,10 @@ describe('App', () => {
       expect(statusBar()).toHaveTextContent('Scan calibrated');
       expect(screen.queryByRole('form', { name: 'Hex label' })).toBeNull();
       // Nudges and the sidecar become available once locked.
-      fireEvent.click(screen.getByRole('button', { name: 'Nudge right' }));
+      choose('Underlay', 'Nudge right');
       fireEvent.click(screen.getByRole('button', { name: 'Rotate clockwise' }));
       const saved = vi.spyOn(download, 'downloadFile').mockImplementation(() => undefined);
-      fireEvent.click(screen.getByRole('button', { name: 'Save calibration' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save Calibration…' }));
       expect(saved.mock.calls[0][1]).toBe('bfm-scan.calibration.json');
       expect(JSON.parse(String(saved.mock.calls[0][0])).imageName).toBe('bfm-scan.jpg');
     });
@@ -442,7 +516,6 @@ describe('App', () => {
     it('loads a calibration file, and reports a broken one', async () => {
       await openApp();
       loadScan();
-      fireEvent.click(screen.getByText('Fine-tune'));
       const sidecar = JSON.stringify({
         imageName: 'bfm-scan.jpg',
         scale: 0.5,
@@ -451,7 +524,7 @@ describe('App', () => {
         rotationDeg: 0,
       });
       const upload = (text: string) =>
-        fireEvent.change(screen.getByLabelText('Load calibration'), {
+        fireEvent.change(screen.getByLabelText('Load Calibration…'), {
           target: { files: [new File([text], 'bfm-scan.calibration.json')] },
         });
       upload(sidecar);
@@ -470,7 +543,7 @@ describe('App', () => {
     it('rejects a label that is not on the map', async () => {
       await openApp();
       loadScan();
-      fireEvent.click(screen.getByRole('button', { name: 'Calibrate (2-point)' }));
+      choose('Underlay', 'Calibrate (2-point)');
       const at = hexOnStage('2909');
       fireEvent.pointerDown(stage(), { ...at, button: 0 });
       fireEvent.pointerUp(stage(), at);
@@ -485,11 +558,11 @@ describe('App', () => {
     it('comes back after a reload with its calibration, the draft and the style', async () => {
       const { store, unmount } = await openApp();
       type(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      openMenu('View');
       fireEvent.change(select('Style'), { target: { value: 'classic' } });
       loadScan();
       const sidecar = { imageName: 'x', scale: 0.5, offsetX: 10, offsetY: 20, rotationDeg: 0 };
-      fireEvent.click(screen.getByText('Fine-tune'));
-      fireEvent.change(screen.getByLabelText('Load calibration'), {
+      fireEvent.change(screen.getByLabelText('Load Calibration…'), {
         target: { files: [new File([JSON.stringify(sidecar)], 'x.json')] },
       });
       await waitFor(() => expect(statusBar()).toHaveTextContent('Calibration for x loaded'));
@@ -498,6 +571,7 @@ describe('App', () => {
 
       await openApp(store);
       expect(yamlText()).toBe(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+      openMenu('View');
       expect(select('Style').value).toBe('classic');
       const image = (await screen.findByAltText('Reference scan bfm-scan.jpg')) as HTMLImageElement;
       expect(image.style.transform).toContain('matrix(0.5, 0, 0, 0.5, 10, 20)');
