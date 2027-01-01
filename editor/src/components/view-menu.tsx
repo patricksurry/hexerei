@@ -18,9 +18,9 @@ export interface ViewMenuProps {
   styleId: EditorStyleId;
   onStyleChange: (id: EditorStyleId) => void;
   knobs: StyleKnobs;
-  /** Shows knobs without keeping them, while a slider moves. */
-  onKnobsPreview: (knobs: StyleKnobs) => void;
-  onKnobsChange: (knobs: StyleKnobs) => void;
+  /** Shows a change without keeping it, while a slider moves; undefined abandons it. */
+  onKnobsPreview: (changes: Partial<StyleKnobs> | undefined) => void;
+  onKnobsChange: (changes: Partial<StyleKnobs>) => void;
   /** False while the YAML, which holds the style, is broken. */
   editable: boolean;
   detail: DetailLevel;
@@ -38,7 +38,7 @@ const SLIDERS = [
 
 /** How the map is drawn. Its style and knobs are kept in the YAML; the rest is for viewing. */
 export function ViewMenu({ styleId, knobs, editable, ...props }: ViewMenuProps) {
-  const set = (changes: Partial<StyleKnobs>) => props.onKnobsChange({ ...knobs, ...changes });
+  const set = props.onKnobsChange;
   // X-Ray is a way of checking the map, with settings of its own.
   const locked = !editable || styleId === XRAY_STYLE_ID;
   return (
@@ -95,7 +95,8 @@ export function ViewMenu({ styleId, knobs, editable, ...props }: ViewMenuProps) 
           value={knobs[knob]}
           max={max}
           disabled={locked}
-          onPreview={(value) => props.onKnobsPreview({ ...knobs, [knob]: value })}
+          onPreview={(value) => props.onKnobsPreview({ [knob]: value })}
+          onAbandon={() => props.onKnobsPreview(undefined)}
           onCommit={(value) => set({ [knob]: value })}
         />
       ))}

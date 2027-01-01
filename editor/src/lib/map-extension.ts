@@ -5,7 +5,20 @@
  * stay as they were.
  */
 import type { BuiltInStyleId, GridMode, Point } from '@hexmap/renderer';
-import { isMap, isScalar, isSeq, type Node, type Pair, parseDocument, stringify } from 'yaml';
+import {
+  isAlias,
+  isCollection,
+  isMap,
+  isNode,
+  isPair,
+  isScalar,
+  isSeq,
+  type Pair,
+  parseDocument,
+  stringify,
+  type YAMLMap,
+  type YAMLSeq,
+} from 'yaml';
 import {
   defaultKnobs,
   GRID_MODES,
@@ -108,6 +121,13 @@ class Reader {
     return anchors.length === ANCHOR_COUNT ? anchors : [];
   }
 
+  /** The value of a key that holds settings, if it is a map. */
+  settings(map: unknown, key: string): unknown {
+    const pair = pairAt(map, key);
+    if (!pair || isMap(pair.value)) return pair?.value;
+    return isNull(pair.value) ? undefined : this.warn(pair.key, `${key} should be a map`);
+  }
+
   underlay(node: unknown): UnderlayHint | undefined {
     if (!isMap(node)) return undefined;
     const image = pairAt(node, 'image')?.value;
@@ -146,11 +166,11 @@ class Reader {
 
 /** Reads the block from the contents of a parsed map. */
 export function readMapExtension(root: unknown): MapExtension {
-  const block = pairsAlong(root, BLOCK_PATH)[BLOCK_PATH.length - 1]?.value;
   const reader = new Reader();
+  const block = BLOCK_PATH.reduce((map, key) => reader.settings(map, key), root);
   return {
-    underlay: reader.underlay(pairAt(block, 'underlay')?.value),
-    style: reader.style(pairAt(block, 'style')?.value),
+    underlay: reader.underlay(reader.settings(block, 'underlay')),
+    style: reader.style(reader.settings(block, 'style')),
     problems: reader.problems,
   };
 }
@@ -158,11 +178,15 @@ export function readMapExtension(root: unknown): MapExtension {
 // --- Writing ---------------------------------------------------------------
 
 type Leaf = string | number | readonly number[];
+type Path = readonly string[];
+/** Changes what is at the path in the text. */
+type Edit = (text: string, path: Path) => string;
 
+/** A scalar that also reads as one inside braces, where commas and brackets end it. */
 function leafText(value: Leaf): string {
-  return Array.isArray(value)
-    ? `[${value.join(', ')}]`
-    : stringify(value, { lineWidth: 0 }).trimEnd();
+  if (Array.isArray(value)) return `[${value.join(', ')}]`;
+  const text = stringify(value, { lineWidth: 0 }).trimEnd();
+  return typeof value === 'string' && /[,[\]{}]/.test(value) ? JSON.stringify(value) : text;
 }
 
 /** Labels are quoted, or YAML would read them as numbers. */
@@ -170,13 +194,23 @@ function keyYaml(key: string): string {
   return /^[a-z]\w*$/.test(key) ? key : JSON.stringify(key);
 }
 
-/** Where the pair's text ends, leaving out comments and blank lines that follow it. */
-function endOf({ key, value }: Pair): number {
-  if (isMap(value) && !value.flow && value.items.length > 0) {
-    return endOf(value.items[value.items.length - 1]);
+function isNull(node: unknown): boolean {
+  return node === null || (isScalar(node) && node.value === null);
+}
+
+function isBlock(node: unknown): node is YAMLMap | YAMLSeq {
+  return isCollection(node) && !node.flow;
+}
+
+/** Where the text of a pair or node ends, leaving out comments and blank lines that follow it. */
+function endOf(source: string, node: unknown): number {
+  if (isPair(node)) {
+    const [from, to] = rangeOf(node.value);
+    return to > from ? endOf(source, node.value) : rangeOf(node.key)[1];
   }
-  const hasText = value !== null && rangeOf(value)[1] > rangeOf(value)[0];
-  return rangeOf(hasText ? value : key)[1];
+  if (isBlock(node) && node.items.length > 0) return endOf(source, node.items.at(-1));
+  const [from, to] = rangeOf(node);
+  return from + source.slice(from, to).trimEnd().length;
 }
 
 /** The start of the line after the one with the offset, or the end of the text. */
@@ -189,114 +223,246 @@ function columnOf(source: string, offset: number): number {
   return offset - (source.lastIndexOf('\n', offset - 1) + 1);
 }
 
-/** The edit that turns a one-line map such as `{ a: 1 }` into indented lines. */
-function unfold(source: string, pair: Pair): TextEdit {
-  const [from, to] = rangeOf(pair.value);
-  const column = columnOf(source, rangeOf(pair.key)[0]) + INDENT;
-  const plain = (pair.value as Node).toJSON();
-  if (Object.keys(plain).length === 0) return { from, to, insert: '' };
-  const lines = stringify(plain).trimEnd().split('\n');
-  return { from, to, insert: lines.map((line) => `\n${' '.repeat(column)}${line}`).join('') };
+/** `key: { key: value }`, for inside braces. */
+function inBraces([key, ...rest]: Path, value: Leaf): string {
+  const inner = rest.length > 0 ? `{ ${inBraces(rest, value)} }` : leafText(value);
+  return `${keyYaml(key)}: ${inner}`;
 }
 
-/** The edit that adds the keys missing from the path, with the value at its end. */
-function insertion(
+/** Adds lines for the missing keys at the end of the last map on the path. */
+function insertLines(
   source: string,
-  root: unknown,
-  path: readonly string[],
-  pairs: readonly Pair[],
+  root: YAMLMap,
+  parent: Pair | undefined,
+  missing: Path,
   value: Leaf
 ): TextEdit {
-  const parent = pairs.at(-1);
-  const siblings = isMap(parent?.value) ? parent.value.items : [];
-  const parentColumn = parent ? columnOf(source, rangeOf(parent.key)[0]) + INDENT : 0;
-  const column = siblings[0] ? columnOf(source, rangeOf(siblings[0].key)[0]) : parentColumn;
-  const missing = path.slice(pairs.length);
+  const holder = parent ? parent.value : root;
+  const sibling = isMap(holder) ? holder.items[0] : undefined;
+  const column = sibling
+    ? columnOf(source, rangeOf(sibling.key)[0])
+    : columnOf(source, rangeOf(parent?.key)[0]) + INDENT;
   const lines = missing.map((key, i) => {
     const end = i === missing.length - 1 ? ` ${leafText(value)}` : '';
     return `${' '.repeat(column + i * INDENT)}${keyYaml(key)}:${end}\n`;
   });
-  const isNew = !(parent && isMap(root));
-  const at = isNew ? source.length : nextLine(source, endOf(parent));
+  let at = nextLine(source, endOf(source, parent ?? root));
+  if (!parent) {
+    // After any last comments, but before the marker that ends the document.
+    const marker = source.slice(at).search(/^\.\.\.(\s|$)/m);
+    at = marker < 0 ? source.length : at + marker;
+  }
   const before = at > 0 && source[at - 1] !== '\n' ? '\n' : '';
   return { from: at, to: at, insert: before + lines.join('') };
 }
 
-function setAt(source: string, path: readonly string[], value: Leaf): string {
+function replaceValue(source: string, pair: Pair, value: Leaf): TextEdit {
+  const [from, to] = rangeOf(pair.value);
+  const afterColon = source.indexOf(':', rangeOf(pair.key)[1]) + 1;
+  if (to === from) return { from: afterColon, to: afterColon, insert: ` ${leafText(value)}` };
+  const end = endOf(source, pair.value);
+  // A block list may be no further in than its key, where a one-line value would not belong to it.
+  return isBlock(pair.value)
+    ? { from: afterColon, to: end, insert: ` ${leafText(value)}` }
+    : { from, to: end, insert: leafText(value) };
+}
+
+function isInBraces(node: unknown): node is YAMLMap {
+  return isMap(node) && node.flow === true;
+}
+
+function isEmpty(node: unknown): boolean {
+  return isNull(node) || (isInBraces(node) && node.items.length === 0);
+}
+
+function insertInBraces(source: string, map: YAMLMap, missing: Path, value: Leaf): TextEdit {
+  const at = endOf(source, map.items.at(-1));
+  return { from: at, to: at, insert: `, ${inBraces(missing, value)}` };
+}
+
+/** Sets the value at the path; leaves the text alone where something else is in the way. */
+function setAt(source: string, path: Path, value: Leaf): string {
   const root = parseDocument(source).contents;
+  if (!isMap(root)) return source;
   const pairs = pairsAlong(root, path);
-  const folded = pairs.find((pair) => isMap(pair.value) && pair.value.flow);
-  if (folded) return setAt(applyEdit(source, unfold(source, folded)), path, value);
-  if (pairs.length < path.length) {
-    return applyEdit(source, insertion(source, root, path, pairs, value));
+  const last = pairs.at(-1);
+  if (last && pairs.length === path.length) {
+    return hasValue(last.value, value)
+      ? source
+      : applyEdit(source, replaceValue(source, last, value));
   }
-  const pair = pairs[pairs.length - 1];
-  const node = pair.value as Node | null;
-  if (node && JSON.stringify(node.toJSON()) === JSON.stringify(value)) return source;
-  const [from, to] = rangeOf(node);
-  if (to > from) return applyEdit(source, { from, to, insert: leafText(value) });
-  const colon = source.indexOf(':', rangeOf(pair.key)[1]) + 1;
-  return applyEdit(source, { from: colon, to: colon, insert: ` ${leafText(value)}` });
+  const holder = last ? last.value : root;
+  const missing = path.slice(pairs.length);
+  const [from, to] = rangeOf(holder);
+  if (isEmpty(holder) && to > from) {
+    const around = pairs.length > 1 ? pairs[pairs.length - 2].value : root;
+    if (isInBraces(around)) {
+      return applyEdit(source, { from, to, insert: `{ ${inBraces(missing, value)} }` });
+    }
+    // With `{}` or `null` gone, the keys can follow on lines of their own.
+    return setAt(applyEdit(source, { from, to, insert: '' }), path, value);
+  }
+  if (!(isMap(holder) || isNull(holder))) return source;
+  return applyEdit(
+    source,
+    isInBraces(holder)
+      ? insertInBraces(source, holder, missing, value)
+      : insertLines(source, root, last, missing, value)
+  );
+}
+
+function hasValue(node: unknown, value: Leaf): boolean {
+  return isNode(node) && !isAlias(node) && JSON.stringify(node.toJSON()) === JSON.stringify(value);
 }
 
 /** Removes the key at the path, and any parent it leaves empty. */
-function removeAt(source: string, path: readonly string[]): string {
-  const pairs = pairsAlong(parseDocument(source).contents, path);
+function removeAt(source: string, path: Path): string {
+  const root = parseDocument(source).contents;
+  const pairs = pairsAlong(root, path);
   if (pairs.length < path.length) return source;
-  const folded = pairs.find((pair) => isMap(pair.value) && pair.value.flow);
-  if (folded) return removeAt(applyEdit(source, unfold(source, folded)), path);
+  const mapAround = (depth: number) => (depth > 0 ? pairs[depth - 1].value : root) as YAMLMap;
   let depth = pairs.length - 1;
-  while (depth > 0) {
-    const parent = pairs[depth - 1].value;
-    if (!isMap(parent) || parent.items.length > 1) break;
-    depth--;
+  while (depth > 0 && mapAround(depth).items.length === 1) depth--;
+  const pair = pairs[depth];
+  const { flow, items } = mapAround(depth);
+  const from = rangeOf(pair.key)[0];
+  const to = endOf(source, pair);
+  if (!flow) {
+    const lineStart = from - columnOf(source, from);
+    return applyEdit(source, { from: lineStart, to: nextLine(source, to), insert: '' });
   }
-  const from = rangeOf(pairs[depth].key)[0];
-  const lineStart = from - columnOf(source, from);
-  return applyEdit(source, {
-    from: lineStart,
-    to: nextLine(source, endOf(pairs[depth])),
-    insert: '',
-  });
+  const index = items.indexOf(pair);
+  if (index > 0) {
+    return applyEdit(source, { from: endOf(source, items[index - 1]), to, insert: '' });
+  }
+  const next = items[1];
+  return applyEdit(source, { from, to: next ? rangeOf(next.key)[0] : to, insert: '' });
 }
 
-/** Sets or, where undefined, removes each of a section's keys. */
+/** All that a node says, in a form to compare; undefined for what `skips` leaves out. */
+function outline(node: unknown, path: string, skips: (node: unknown, path: string) => boolean) {
+  const visit = (child: unknown, at: string): unknown => outline(child, at, skips);
+  if (isMap(node)) {
+    const entries = node.items
+      .map(({ key, value }) => [keyText(key), visit(value, `${path}/${keyText(key)}`)])
+      .filter(([, value]) => value !== undefined);
+    return skips(entries.length > 0 ? node : null, path) ? undefined : [node.anchor, entries];
+  }
+  if (skips(node, path)) return undefined;
+  if (isSeq(node)) return [node.anchor, node.items.map((item) => visit(item, `${path}/-`))];
+  if (isAlias(node)) return `*${node.source}`;
+  return isScalar(node) ? [node.anchor, node.source ?? node.value] : node;
+}
+
+/** All that the map says apart from the given keys of a section, to tell whether it changed. */
+function outlineWithout(root: unknown, section: string, keys: Path): string {
+  const parents = [...BLOCK_PATH, section].map(
+    (_, i, path) => `/${path.slice(0, i + 1).join('/')}`
+  );
+  const owned = keys.map((key) => `${parents[parents.length - 1]}/${key}`);
+  const skips = (node: unknown, path: string) =>
+    owned.includes(path) || (isNull(node) && parents.includes(path));
+  return JSON.stringify(outline(root, '', skips));
+}
+
+/**
+ * Sets or, where undefined, removes each of a section's keys. Gives undefined rather than text in
+ * which anything else has changed, or from which the section does not read back as meant.
+ */
 function writeSection(
   source: string,
   section: string,
-  values: readonly [key: string, value: Leaf | undefined][]
-): string {
-  return values.reduce((text, [key, value]) => {
-    const path = [...BLOCK_PATH, section, key];
-    return value === undefined ? removeAt(text, path) : setAt(text, path, value);
-  }, source);
+  edits: readonly [key: string, edit: Edit][],
+  isAsMeant: (written: MapExtension) => boolean
+): string | undefined {
+  const before = parseDocument(source);
+  if (before.errors.length > 0) return undefined;
+  const written = edits.reduce(
+    (text, [key, edit]) => edit(text, [...BLOCK_PATH, section, key]),
+    source
+  );
+  const after = parseDocument(written);
+  const keys = edits.map(([key]) => key);
+  const isSafe =
+    after.errors.length === 0 &&
+    outlineWithout(after.contents, section, keys) ===
+      outlineWithout(before.contents, section, keys) &&
+    isAsMeant(readMapExtension(after.contents));
+  return isSafe ? written : undefined;
 }
+
+const setOrRemove = (value: Leaf | undefined) => (text: string, path: Path) =>
+  value === undefined ? removeAt(text, path) : setAt(text, path, value);
 
 const roundPixel = (pixel: number) => Math.round(pixel * 10) / 10;
 
-/** Records the scan and its anchors, or with undefined forgets them. */
-export function writeUnderlay(source: string, underlay: UnderlayHint | undefined): string {
-  let text = writeSection(source, 'underlay', [['image', underlay?.image]]);
-  const path = [...BLOCK_PATH, 'underlay', 'anchors'];
-  const anchors = underlay?.anchors ?? [];
-  if (anchors.length === 0) return removeAt(text, path);
-  for (const { label, image } of anchors) {
-    text = setAt(text, [...path, label], [roundPixel(image.x), roundPixel(image.y)]);
-  }
-  const written = pairsAlong(parseDocument(text).contents, path)[path.length - 1].value;
+function writeAnchors(source: string, path: Path, anchors: readonly AnchorRef[]): string {
+  if (anchors.length === 0) return removeAt(source, path);
+  const anchorsIn = (text: string) =>
+    pairsAlong(parseDocument(text).contents, path)[path.length - 1]?.value;
+  const start = isMap(anchorsIn(source)) ? source : removeAt(source, path);
+  const text = anchors.reduce(
+    (result, { label, image }) => setAt(result, [...path, label], [image.x, image.y]),
+    start
+  );
+  const written = anchorsIn(text);
   const labels = isMap(written) ? written.items.map(({ key }) => keyText(key)) : [];
-  const stale = labels.filter((label) => !anchors.some((anchor) => anchor.label === label));
-  return stale.reduce((result, label) => removeAt(result, [...path, label]), text);
+  return labels
+    .filter((label) => !anchors.some((anchor) => anchor.label === label))
+    .reduce((result, label) => removeAt(result, [...path, label]), text);
 }
 
-/** Records the style pack and those knobs that differ from its defaults. */
-export function writeStyle(source: string, pack: BuiltInStyleId, knobs: StyleKnobs): string {
+/** An underlay as text, whichever way round its anchors are. */
+function underlayText(underlay: UnderlayHint | undefined): string {
+  const anchors = (underlay?.anchors ?? []).map(({ label, image }) => [label, image.x, image.y]);
+  return JSON.stringify([underlay?.image, anchors.map(String).sort()]);
+}
+
+/**
+ * Records the scan and its anchors, or with undefined forgets them. Gives undefined if the YAML is
+ * broken or laid out so that this cannot be done without changing something else.
+ */
+export function writeUnderlay(
+  source: string,
+  underlay: UnderlayHint | undefined
+): string | undefined {
+  const anchors = (underlay?.anchors ?? []).map(({ label, image }) => ({
+    label,
+    image: { x: roundPixel(image.x), y: roundPixel(image.y) },
+  }));
+  const meant = underlayText({ image: underlay?.image, anchors });
+  return writeSection(
+    source,
+    'underlay',
+    [
+      ['image', setOrRemove(underlay?.image)],
+      ['anchors', (text, path) => writeAnchors(text, path, anchors)],
+    ],
+    (written) => underlayText(written.underlay) === meant
+  );
+}
+
+/** Records the style pack and those knobs that differ from its defaults; see `writeUnderlay`. */
+export function writeStyle(
+  source: string,
+  pack: BuiltInStyleId,
+  knobs: StyleKnobs
+): string | undefined {
   const defaults = defaultKnobs(pack);
-  const changed = <K extends keyof StyleKnobs>(knob: K): StyleKnobs[K] | undefined =>
-    knobs[knob] === defaults[knob] ? undefined : knobs[knob];
-  return writeSection(source, 'style', [
-    ['pack', pack],
-    ['grid', changed('gridMode')],
-    ...KNOB_KEYS.map(([key, knob]) => [key, changed(knob)] as [string, number | undefined]),
-  ]);
+  const changed = <K extends keyof StyleKnobs>(knob: K) =>
+    setOrRemove(knobs[knob] === defaults[knob] ? undefined : knobs[knob]);
+  return writeSection(
+    source,
+    'style',
+    [
+      ['pack', setOrRemove(pack)],
+      ['grid', changed('gridMode')],
+      ...KNOB_KEYS.map(([key, knob]) => [key, changed(knob)] as [string, Edit]),
+    ],
+    ({ style }) => {
+      const written = { ...defaults, ...style.knobs };
+      const names = Object.keys(defaults) as (keyof StyleKnobs)[];
+      return style.pack === pack && names.every((knob) => written[knob] === knobs[knob]);
+    }
+  );
 }

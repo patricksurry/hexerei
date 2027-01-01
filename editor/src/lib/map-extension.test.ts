@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDocument } from 'yaml';
+import { parseDocument, stringify } from 'yaml';
 import { analyzeHexmap } from './diagnostics';
 import { readMapExtension, writeStyle, writeUnderlay } from './map-extension';
 import { defaultKnobs } from './styles';
@@ -25,7 +25,7 @@ const ANCHORS = [
   { label: '0101', image: { x: 10, y: 20.5 } },
   { label: '0505', image: { x: 300, y: 400 } },
 ];
-const read = (source: string) => readMapExtension(parseDocument(source).contents);
+const read = (source: string | undefined) => readMapExtension(parseDocument(source ?? '').contents);
 const classic = defaultKnobs('classic');
 
 describe('reading the hexerei extension', () => {
@@ -69,6 +69,7 @@ describe('reading the hexerei extension', () => {
     ['        "0505": [300, 400]\n', '', 'Calibration needs exactly two anchors'],
     ['[300, 400]', '[300]', 'An anchor needs the [x, y] pixel of its hex on the scan'],
     ['"0505"', '"9999"', 'No hex 9999 on this map'],
+    ['    style:\n      pack: classic\n      seed: 7', '    style: dark', 'style should be a map'],
   ])('warns about a bad value: %s -> %s', (before, after, message) => {
     const source = (MAP + BLOCK).replace(before, after);
     const { diagnostics, model } = analyzeHexmap(source);
@@ -126,7 +127,7 @@ describe('writing the underlay', () => {
       seed: 7
 `);
     const alone = writeUnderlay(MAP, { image: 'a.jpg', anchors: [] });
-    expect(writeUnderlay(alone, undefined)).toBe(MAP);
+    expect(writeUnderlay(alone ?? '', undefined)).toBe(MAP);
     expect(writeUnderlay(MAP, undefined)).toBe(MAP);
   });
 
@@ -148,7 +149,7 @@ features: []
     }
     expect(written).toContain('# features follow\nfeatures: []\n');
     expect(read(written).underlay).toMatchObject({ image: 'b.jpg', anchors: ANCHORS });
-    const cleared = writeUnderlay(written, undefined);
+    const cleared = writeUnderlay(written ?? '', undefined);
     expect(cleared).toContain('scanned_by: pat # thanks');
     expect(cleared).not.toContain('b.jpg');
   });
@@ -163,7 +164,7 @@ features: []
   ])('copes with %j', (start) => {
     const before = read(MAP + start);
     const written = writeUnderlay(MAP + start, { image: 'b.jpg', anchors: ANCHORS });
-    expect(parseDocument(written).errors).toEqual([]);
+    expect(parseDocument(written ?? '').errors).toEqual([]);
     expect(read(written)).toMatchObject({
       underlay: { image: 'b.jpg', anchors: ANCHORS },
       style: before.style,
@@ -193,5 +194,107 @@ describe('writing the style', () => {
     expect(writeStyle(MAP + BLOCK, 'classic', classic)).toBe(
       (MAP + BLOCK).replace('      seed: 7\n', '')
     );
+  });
+});
+
+describe('writing into YAML laid out by others', () => {
+  const Features = `features: [{ at: "0101", label: here }] # keep\n`;
+  const Scan = { image: 'a.jpg', anchors: ANCHORS };
+  const Shifted = ANCHORS.map(({ label, image }) => ({
+    label,
+    image: { x: image.x + 1, y: image.y },
+  }));
+  const shapes: Record<string, string> = {
+    'block lists': stringify({
+      extensions: {
+        hexerei: { underlay: { image: 'a.jpg', anchors: { '0101': [1, 2], '0505': [3, 4] } } },
+      },
+    }),
+    'block lists level with their keys': `extensions:
+  hexerei:
+    underlay:
+      anchors:
+        "0101":
+        - 1
+        - 2
+        "0505":
+        - 3
+        - 4
+# about the features
+`,
+    "another tool's block list": 'extensions:\n  engine:\n    units:\n      - tank\n      - foot\n',
+    "another tool's text": 'extensions:\n  engine:\n    notes: |\n      one\n      two\n\n',
+    'folded image': 'extensions:\n  hexerei:\n    underlay:\n      image: >-\n        a.jpg\n',
+    'one line':
+      'extensions: { hexerei: { underlay: { image: a.jpg, anchors: { 0101: [1, 2], 0505: [3, 4] } } } }\n',
+    'one-line anchors':
+      'extensions:\n  hexerei:\n    underlay:\n      anchors: { "0101": [1, 2], "0505": [3, 4] }\n',
+    'one line of others':
+      'extensions: { engine: { 0202: 0x1F, big: 12345678901234567890 }, hexerei: {} }\n',
+    'braces over lines':
+      'extensions: {\n  engine: 1, # mine\n  hexerei: { style: { seed: 3 } },\n}\n',
+    'null word': 'extensions: null\n',
+    'null tilde': 'extensions:\n  hexerei: ~\n',
+    'null in braces': 'extensions: { hexerei: null }\n',
+    alias: 'base: &b { x: 1 }\nextensions: { engine: *b }\n',
+  };
+  const withoutOurs = (source: string) => {
+    const { extensions, ...map } = parseDocument(source).toJS();
+    const { hexerei: _, ...others } = extensions ?? {};
+    return { map, others };
+  };
+
+  it.each(Object.entries(shapes))('%s', (_, block) => {
+    const source = MAP + block + Features;
+    const comments = (text: string) => text.match(/#.*/g);
+    const check = (written: string | undefined) => {
+      expect(parseDocument(written ?? '').errors).toEqual([]);
+      expect(withoutOurs(written ?? '')).toEqual(withoutOurs(source));
+      expect(comments(written ?? '')).toEqual(comments(source));
+      expect(written).toContain(Features);
+      return written ?? '';
+    };
+    const { underlay } = read(source);
+    const styled = check(writeStyle(source, 'classic', { ...classic, seed: 9 }));
+    expect(read(styled)).toMatchObject({ style: { pack: 'classic', knobs: { seed: 9 } } });
+    expect(read(styled).underlay?.anchors.map((a) => a.label)).toEqual(
+      underlay?.anchors.map((a) => a.label)
+    );
+    const calibrated = check(writeUnderlay(source, Scan));
+    expect(read(calibrated).underlay).toMatchObject(Scan);
+    const nudged = check(writeUnderlay(calibrated, { ...Scan, anchors: Shifted }));
+    expect(read(nudged).underlay).toMatchObject({ anchors: Shifted });
+    const reloaded = check(writeUnderlay(nudged, { image: 'b, c.jpg', anchors: [] }));
+    expect(read(reloaded).underlay).toMatchObject({ image: 'b, c.jpg', anchors: [] });
+    expect(read(check(writeUnderlay(nudged, undefined))).underlay).toBeUndefined();
+  });
+
+  it('keeps source text that YAML would rewrite', () => {
+    const written = writeStyle(MAP + shapes['one line of others'], 'classic', classic);
+    expect(written).toContain('{ 0202: 0x1F, big: 12345678901234567890 }');
+  });
+
+  it('writes inside the document, before its end marker', () => {
+    const written = writeUnderlay(`${MAP}...\n`, Scan);
+    expect(written).toMatch(/\n\.\.\.\n$/);
+    expect(read(written).underlay).toMatchObject(Scan);
+  });
+
+  it('writes into a map in braces, or indented', () => {
+    for (const source of ['{ hexmap: "1.0", layout: { all: "0101" } }\n', '  hexmap: "1.0"\n']) {
+      expect(read(writeUnderlay(source, Scan)).underlay).toMatchObject(Scan);
+    }
+  });
+
+  it.each([
+    ['extensions: [a]\n'],
+    ['extensions: words\n'],
+    ['base: &b { x: 1 }\nextensions: *b\n'],
+    ['extensions:\n  hexerei: [a]\n'],
+    ['extensions:\n  hexerei:\n    underlay: scan.jpg\n    style: dark\n'],
+    ['oops: [\n'],
+  ])('refuses rather than damage %j', (block) => {
+    expect(writeUnderlay(MAP + block, Scan)).toBeUndefined();
+    expect(writeStyle(MAP + block, 'classic', classic)).toBeUndefined();
   });
 });

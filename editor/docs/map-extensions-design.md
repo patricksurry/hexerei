@@ -85,3 +85,9 @@ automatically in our editor.
 
 - The block's types and parsing live in `editor/` until a second consumer needs them.
 - The RFC's `hexerei_renderer` example becomes this `hexerei` block.
+
+## Addition during the build
+
+Before a write is kept, it is read back. If the YAML would not parse, the values would not read back
+as meant, or anything outside them would change (for example where `extensions` is a list), the text
+is left alone and the status bar says so.

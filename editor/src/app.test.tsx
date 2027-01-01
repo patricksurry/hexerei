@@ -528,6 +528,36 @@ describe('App', () => {
       expect(mapMarkup()).toBe(before);
     });
 
+    it('forgets a slider movement that is abandoned, and keeps what is typed after it', async () => {
+      await openApp();
+      openMenu('View');
+      const before = mapMarkup();
+      const slider = screen.getByLabelText('River meander');
+      fireEvent.input(slider, { target: { value: '0.4' } });
+      fireEvent.keyDown(slider, { key: 'Escape' });
+      expect(screen.queryByLabelText('River meander')).toBeNull();
+      expect(mapMarkup()).toBe(before);
+
+      openMenu('View');
+      fireEvent.input(screen.getByLabelText('River meander'), { target: { value: '0.4' } });
+      type(
+        `${BFM}extensions: { hexerei: { style: { river_meander: 0.1, seed: 99, grid: none } } }\n`
+      );
+      expect(select('Grid').value).toBe('none');
+      fireEvent.change(select('Grid'), { target: { value: 'dots' } });
+      expect(yamlText()).toContain('river_meander: 0.1, seed: 99, grid: dots');
+    });
+
+    it('says so when the extensions cannot be written', async () => {
+      await openApp();
+      openMenu('View');
+      const text = `${BFM}extensions: [mine]\n`;
+      type(text);
+      fireEvent.change(select('Style'), { target: { value: 'classic' } });
+      expect(yamlText()).toBe(text);
+      expect(statusBar()).toHaveTextContent('Could not write to extensions.hexerei');
+    });
+
     it('keeps the last good style, and locks its controls, while the YAML is broken', async () => {
       await openApp();
       openMenu('View');
@@ -647,6 +677,33 @@ describe('App', () => {
       // The scan in hand is not the one these anchors belong to.
       expect(stage().querySelector('.underlay-layer')).toBeNull();
       expect(screen.getByText("This map's scan is bfm-scan.jpg")).toBeInTheDocument();
+    });
+
+    it('forgets a scan that is not here', async () => {
+      await openApp();
+      type(CALIBRATED);
+      choose('Underlay', 'Clear');
+      expect(yamlText()).toBe(BFM);
+      expect(screen.queryByText("This map's scan is bfm-scan.jpg")).toBeNull();
+    });
+
+    it('does not calibrate into broken YAML', async () => {
+      await openApp();
+      loadScan();
+      choose('Underlay', 'Calibrate (2-point)');
+      const confirmHex = (label: string) => {
+        const at = hexOnStage(label);
+        fireEvent.pointerDown(stage(), { ...at, button: 0 });
+        fireEvent.pointerUp(stage(), at);
+      };
+      confirmHex('1701');
+      fireEvent.submit(screen.getByRole('form', { name: 'Hex label' }));
+      confirmHex('3010');
+      const broken = `${yamlText()}oops: [`;
+      type(broken);
+      fireEvent.submit(screen.getByRole('form', { name: 'Hex label' }));
+      expect(yamlText()).toBe(broken);
+      expect(statusBar()).not.toHaveTextContent('Scan calibrated');
     });
 
     it('does not take a scan while the YAML is broken', async () => {

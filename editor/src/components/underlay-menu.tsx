@@ -22,6 +22,8 @@ const NUDGES: readonly [label: string, glyph: string, nudge: CalibrationNudge][]
 
 export interface UnderlayMenuProps {
   hasUnderlay: boolean;
+  /** Whether there is a scan, or the map names one. */
+  canClear: boolean;
   calibrated: boolean;
   onLoadImage: (file: File) => void;
   onCalibrate: () => void;
@@ -84,8 +86,6 @@ function ScanControls(props: UnderlayMenuProps) {
           ))}
         </div>
       )}
-      <hr />
-      <MenuItem label="Clear" disabled={!props.editable} onSelect={props.onClear} />
     </>
   );
 }
@@ -101,6 +101,12 @@ export function UnderlayMenu(props: UnderlayMenuProps) {
         onFile={props.onLoadImage}
       />
       {props.hasUnderlay && <ScanControls {...props} />}
+      {props.canClear && (
+        <>
+          <hr />
+          <MenuItem label="Clear" disabled={!props.editable} onSelect={props.onClear} />
+        </>
+      )}
     </Menu>
   );
 }

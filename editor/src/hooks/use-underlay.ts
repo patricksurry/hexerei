@@ -29,8 +29,8 @@ export interface UnderlayInput {
   setScan: (scan: ScanState | undefined) => void;
   /** What the map's YAML says of its scan. */
   hint: UnderlayHint | undefined;
-  /** Writes that to the YAML. */
-  setHint: (hint: UnderlayHint | undefined) => void;
+  /** Writes that to the YAML, or says why not and gives false. */
+  setHint: (hint: UnderlayHint | undefined) => boolean;
   /** False while the YAML is broken. */
   editable: boolean;
   report: (message: string) => void;
@@ -70,11 +70,11 @@ export function useUnderlay(input: UnderlayInput) {
       report('Fix the YAML before changing the scan');
       return;
     }
+    const isSame = expected === file.name;
+    if (!(isSame || setHint({ image: file.name, anchors: [] }))) return;
     setScan({ image: file, name: file.name });
     setImageWidth(0);
     setFlow(cancelCalibration());
-    const isSame = expected === file.name;
-    if (!isSame) setHint({ image: file.name, anchors: [] });
     report(
       isSame && locked
         ? `Loaded ${file.name}`
@@ -83,8 +83,8 @@ export function useUnderlay(input: UnderlayInput) {
   };
 
   const clear = () => {
+    if (!setHint(undefined)) return;
     setScan(undefined);
-    setHint(undefined);
     setFlow(cancelCalibration());
   };
 
@@ -98,8 +98,8 @@ export function useUnderlay(input: UnderlayInput) {
     const result = confirmLabel(flow, label, centerOf);
     setFlow(result.flow);
     if (!(result.anchors && scan)) return;
-    setHint({ image: hint?.image ?? scan.name, anchors: result.anchors });
-    report('Scan calibrated');
+    const image = hint?.image ?? scan.name;
+    if (setHint({ image, anchors: result.anchors })) report('Scan calibrated');
   };
 
   /** Moves the scan under the map, by moving the spots on it that the anchors mark. */

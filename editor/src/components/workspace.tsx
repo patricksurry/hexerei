@@ -186,13 +186,26 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     () => ({ ...defaultKnobs(packId), ...extension.style.knobs }),
     [packId, extension.style]
   );
-  const [previewKnobs, setPreviewKnobs] = useState<StyleKnobs>();
+  // A slider on the move. Its preview is of this draft only, so that typing ends it.
+  const [preview, setPreview] = useState<{ draft: string; knobs: Partial<StyleKnobs> }>();
   const { analysis, model } = useHexmapDocument(session.draft);
   const setView = (changes: Partial<ViewSettings>) =>
     update(({ view }) => ({ view: { ...view, ...changes } }));
+  /** Makes an edit to the extension block, if it can be made; says so if not. */
+  const write = (edit: (draft: string) => string | undefined): boolean => {
+    let written: string | undefined;
+    update(({ draft }) => {
+      written = edit(draft);
+      return written === undefined ? {} : { draft: written };
+    });
+    if (written === undefined) {
+      setMessage('Could not write to extensions.hexerei; check the extensions in the YAML');
+    }
+    return written !== undefined;
+  };
   const setStyle = (pack: BuiltInStyleId, next: StyleKnobs) => {
-    setPreviewKnobs(undefined);
-    update(({ draft }) => ({ draft: writeStyle(draft, pack, next) }));
+    setPreview(undefined);
+    write((draft) => writeStyle(draft, pack, next));
   };
   const onStyleChange = (next: EditorStyleId) => {
     setView({ xray: next === XRAY_STYLE_ID });
@@ -210,7 +223,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     scan: session.scan,
     setScan: (scan) => update({ scan }),
     hint: extension.underlay,
-    setHint: (hint) => update(({ draft }) => ({ draft: writeUnderlay(draft, hint) })),
+    setHint: (hint) => write((draft) => writeUnderlay(draft, hint)),
     editable,
     report: setMessage,
   });
@@ -219,9 +232,10 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   // X-Ray, chosen as the style or to compare, leaves the map's own style as it was.
   const isXray = xray || (underlay.underlay !== undefined && compare === 'xray');
   const renderStyleId = isXray ? XRAY_STYLE_ID : packId;
+  const moving = preview?.draft === session.draft ? preview.knobs : undefined;
   const renderKnobs = useMemo(
-    () => (isXray ? defaultKnobs(XRAY_STYLE_ID) : (previewKnobs ?? knobs)),
-    [isXray, previewKnobs, knobs]
+    () => (isXray ? defaultKnobs(XRAY_STYLE_ID) : { ...knobs, ...moving }),
+    [isXray, moving, knobs]
   );
   const style = useMemo(() => styleFor(renderStyleId, renderKnobs), [renderStyleId, renderKnobs]);
   const { svg, ms } = useMemo(() => {
@@ -283,8 +297,10 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           styleId={renderStyleId}
           onStyleChange={onStyleChange}
           knobs={renderKnobs}
-          onKnobsPreview={setPreviewKnobs}
-          onKnobsChange={(next) => setStyle(packId, next)}
+          onKnobsPreview={(changes) =>
+            setPreview(changes && { draft: session.draft, knobs: changes })
+          }
+          onKnobsChange={(changes) => setStyle(packId, { ...knobs, ...changes })}
           editable={editable}
           detail={detail}
           onDetailChange={(next) => setView({ detail: next })}
@@ -293,6 +309,7 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
         />
         <UnderlayMenu
           hasUnderlay={underlay.hasScan}
+          canClear={underlay.hasScan || underlay.missing !== undefined}
           calibrated={underlay.calibrated}
           onLoadImage={underlay.load}
           onCalibrate={underlay.toggleCalibration}

@@ -45,16 +45,21 @@ export function Slider(props: {
   disabled?: boolean;
   onPreview: (value: number) => void;
   onCommit: (value: number) => void;
+  /** The slider went away, perhaps while it was being moved. */
+  onAbandon: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const commit = useRef(props.onCommit);
-  commit.current = props.onCommit;
+  const handlers = useRef(props);
+  handlers.current = props;
   useEffect(() => {
     const element = input.current;
     // React's onChange follows every movement; the browser's own event marks the release.
-    const onRelease = () => element && commit.current(element.valueAsNumber);
+    const onRelease = () => element && handlers.current.onCommit(element.valueAsNumber);
     element?.addEventListener('change', onRelease);
-    return () => element?.removeEventListener('change', onRelease);
+    return () => {
+      element?.removeEventListener('change', onRelease);
+      handlers.current.onAbandon();
+    };
   }, []);
   return (
     <Field label={props.label}>
