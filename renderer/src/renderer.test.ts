@@ -11,6 +11,8 @@ describe('@hexmap/renderer', () => {
       'buildRenderGraph',
       'classicStyle',
       'createStylePack',
+      // Not a stage: the editor asks it which terrain is drawn as a line.
+      'hexTerrainRole',
       'renderSvg',
       'samplePolyline',
       'scatterAcrossRegions',
