@@ -39,6 +39,7 @@ export function fakeFileHandle(
       return file.permission;
     },
     getFile: async () => {
+      if (file.permission !== 'granted') throw new DOMException('not allowed', 'NotAllowedError');
       checkPresent();
       return new File([file.text], name);
     },

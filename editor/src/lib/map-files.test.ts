@@ -7,7 +7,7 @@ import {
   pickMapFile,
   pickSaveTarget,
   readMapFile,
-  requestWriteAccess,
+  requestAccess,
   toOpenedFile,
   writeMapFile,
 } from './map-files';
@@ -90,13 +90,13 @@ describe('reading and writing', () => {
 describe('access', () => {
   it('asks to write only when access is not yet granted', async () => {
     const { handle, file } = fakeFileHandle('a.yaml', '');
-    expect(await requestWriteAccess(handle)).toBe(true);
+    expect(await requestAccess(handle, 'readwrite')).toBe(true);
     expect(file.prompts).toBe(0);
     file.permission = 'prompt';
-    expect(await requestWriteAccess(handle)).toBe(true);
+    expect(await requestAccess(handle, 'readwrite')).toBe(true);
     expect(file.prompts).toBe(1);
     Object.assign(file, { permission: 'prompt', answer: 'denied' });
-    expect(await requestWriteAccess(handle)).toBe(false);
+    expect(await requestAccess(handle, 'readwrite')).toBe(false);
   });
 
   it('checks read access without asking', async () => {

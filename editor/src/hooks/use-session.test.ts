@@ -8,6 +8,12 @@ import * as download from '../utils/download';
 import { type SessionApi, useSession } from './use-session';
 
 const NAME = 'a.hexmap.yaml';
+const SCAN = {
+  image: new Blob(['x']),
+  name: 'scan.png',
+  transform: { scale: 2, rotationRad: 0, offsetX: 1, offsetY: 1 },
+  calibrated: true,
+};
 
 async function start(store: SessionStore = createMemorySessionStore()) {
   const report = vi.fn();
@@ -76,12 +82,7 @@ describe('starting and resuming', () => {
     await first.run((api) =>
       api.update(({ view }) => ({
         draft: 'edited',
-        scan: {
-          image: new Blob(['x']),
-          name: 'scan.png',
-          transform: { scale: 2, rotationRad: 0, offsetX: 1, offsetY: 1 },
-          calibrated: true,
-        },
+        scan: SCAN,
         view: { ...view, styleId: 'classic' },
       }))
     );
@@ -199,6 +200,69 @@ describe('recent maps', () => {
   });
 });
 
+describe('switching maps', () => {
+  /** Makes the next write to the store wait until released. */
+  function holdNextPut(store: SessionStore) {
+    const put = store.put.bind(store);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(store, 'put').mockImplementationOnce(async (session) => {
+      await held;
+      await put(session);
+    });
+    return () => release();
+  }
+
+  it('keeps an edit made while the old map is being stored', async () => {
+    const { run, session, store, api } = await start();
+    await run((a) => a.newMap());
+    const { id } = session();
+    await run((a) => a.update({ view: { ...session().view, opacity: 0.1 } }));
+    const release = holdNextPut(store);
+    let switching: Promise<void> | undefined;
+    await run((a) => {
+      switching = a.openExample('russian-campaign');
+    });
+    await run((a) => a.update({ draft: 'typed meanwhile' }));
+    release();
+    await act(async () => switching);
+    expect((await store.load(id))?.draft).toBe('typed meanwhile');
+    expect(api().recents.map((info) => info.id)).toEqual([id]);
+  });
+
+  it('ignores a late change meant for the map just left', async () => {
+    const { run, session } = await start();
+    const left = session().id;
+    await run((api) => api.newMap());
+    await run((api) => api.update({ draft: 'from the old map' }, left));
+    expect(session().draft).toBe(newMapSession().draft);
+    await run((api) => api.update({ draft: 'mine' }, session().id));
+    expect(session().draft).toBe('mine');
+  });
+
+  it('lists every map with unsaved work, and only the latest ten files without', async () => {
+    const store = createMemorySessionStore();
+    const files = Array.from({ length: 12 }, (_, i) => ({
+      ...createSession({ name: `file-${i}`, text: 'x', untitled: false }),
+      openedAt: 100 + i,
+    }));
+    const drafts = Array.from({ length: 12 }, (_, i) => ({
+      ...createSession({ name: `draft-${i}`, text: 'x', untitled: true }),
+      draft: 'edited',
+      openedAt: i,
+    }));
+    for (const stored of [...files, ...drafts]) await store.put(stored);
+    const { api } = await start(store);
+    const names = api().recents.map(({ name }) => name);
+    expect(names.filter((name) => name.startsWith('draft'))).toHaveLength(12);
+    // The newest file is the one open.
+    expect(names.filter((name) => name.startsWith('file'))).toHaveLength(10);
+    expect(names[0]).toBe('file-10');
+  });
+});
+
 describe('saving', () => {
   it('writes to the file that was opened', async () => {
     const { run, session, file, report } = await startWithFile('old', 'new');
@@ -291,13 +355,29 @@ describe('saving', () => {
     expect(session()).toEqual(before);
   });
 
-  it('forgets another session of the file saved over', async () => {
-    const { run, store, handle, session } = await startWithFile('old', 'draft');
+  it('forgets an idle session of the file saved over', async () => {
+    const { run, store, handle, session } = await startWithFile('old');
     await run((api) => api.newMap());
     pickersReturn(handle);
     await run((api) => api.saveAs());
     await hidePage();
     expect((await store.list()).map(({ id }) => id)).toEqual([session().id]);
+  });
+
+  it('keeps the draft and scan of a session whose file is saved over, without the file', async () => {
+    const { run, store, handle, session, api } = await startWithFile('old', 'draft');
+    const { id } = session();
+    await run((a) => a.update({ scan: SCAN }));
+    await run((a) => a.newMap());
+    pickersReturn(handle);
+    await run((a) => a.saveAs());
+    expect(api().recents.map((info) => info.id)).toEqual([id]);
+    expect(await store.load(id)).toMatchObject({
+      draft: 'draft',
+      scan: SCAN,
+      untitled: true,
+      handle: undefined,
+    });
   });
 
   it('downloads where files cannot be saved in place', async () => {
@@ -336,6 +416,18 @@ describe('reverting', () => {
     expect(session().draft).toBe(SAMPLE_MAPS[0].yaml);
   });
 
+  it('asks for access after a restart, and keeps the draft when refused', async () => {
+    const { run, session, file, report } = await startWithFile('old', 'mine');
+    Object.assign(file, { permission: 'prompt', answer: 'denied' });
+    await run((api) => api.revert());
+    expect(report).toHaveBeenLastCalledWith(`Could not revert: access to ${NAME} was refused`);
+    expect(session().draft).toBe('mine');
+    Object.assign(file, { permission: 'prompt', answer: 'granted' });
+    confirmWith(true);
+    await run((api) => api.revert());
+    expect(session().draft).toBe('old');
+  });
+
   it('keeps the draft when the file is gone', async () => {
     const { run, session, file, report } = await startWithFile('old', 'mine');
     file.missing = true;
@@ -370,6 +462,32 @@ describe('when the browser cannot store sessions', () => {
     await run((api) => api.update({ draft: 'mine' }));
     await hidePage();
     expect(leaving()).toBe(false);
+  });
+
+  it('asks before switching away from work it cannot keep', async () => {
+    const store = createMemorySessionStore();
+    const { run, session } = await start(store);
+    vi.spyOn(store, 'put').mockRejectedValue(new Error('full'));
+    await run((api) => api.update({ draft: 'mine' }));
+    const confirm = confirmWith(false);
+    await run((api) => api.newMap());
+    expect(confirm).toHaveBeenCalledWith(
+      'This browser cannot keep battle-for-moscow.hexmap.yaml. Switch anyway and lose its unsaved work?'
+    );
+    expect(session().draft).toBe('mine');
+    confirmWith(true);
+    await run((api) => api.newMap());
+    expect(session().draft).toBe(newMapSession().draft);
+  });
+
+  it('tries again to store what it could not', async () => {
+    const store = createMemorySessionStore();
+    const { run, session } = await start(store);
+    vi.spyOn(store, 'put').mockRejectedValueOnce(new Error('full'));
+    await run((api) => api.update({ draft: 'mine' }));
+    await hidePage();
+    await hidePage();
+    expect((await store.load(session().id))?.draft).toBe('mine');
   });
 
   it('still starts, with the example, and switches maps', async () => {

@@ -82,9 +82,11 @@ export async function hasReadAccess(handle: FileSystemFileHandle): Promise<boole
   return (await handle.queryPermission({ mode: 'read' })) === 'granted';
 }
 
-/** Asks the user for write access unless it is already granted. */
-export async function requestWriteAccess(handle: FileSystemFileHandle): Promise<boolean> {
-  const mode = 'readwrite';
+/** Asks the user for access unless it is already granted. */
+export async function requestAccess(
+  handle: FileSystemFileHandle,
+  mode: 'read' | 'readwrite'
+): Promise<boolean> {
   return (
     (await handle.queryPermission({ mode })) === 'granted' ||
     (await handle.requestPermission({ mode })) === 'granted'

@@ -85,6 +85,10 @@ Session state belongs to one browser on one machine. Calibration JSON save/load 
 
 - Submenus unfold inside the File menu rather than flying out.
 - Files with CRLF line endings are read, and so saved, with LF.
+- Open Recent lists every map with unsaved work or no file, and the latest ten files besides.
+- Save As onto a file that another map was using leaves that map's unsaved draft or scan in Open
+  Recent, as an untitled map.
+- If the browser cannot store a map, switching away from unsaved work asks first.
 - Undo history, like the selection, belongs to one map and ends on switching to another.
 
 ## Follow-up

@@ -85,16 +85,18 @@ async function openApp(store = createMemorySessionStore()) {
   return { ...view, store };
 }
 
-function dropFile(file: File, handle?: FileSystemFileHandle) {
-  const event = new Event('drop', { bubbles: true, cancelable: true });
+function dropFile(file: File, handle?: FileSystemFileHandle, target: EventTarget = document) {
+  const event = new MouseEvent('drop', { bubbles: true, cancelable: true });
   const item = {
     kind: 'file',
     getAsFile: () => file,
     ...(handle && { getAsFileSystemHandle: async () => handle }),
   };
-  Object.defineProperty(event, 'dataTransfer', { value: { items: [item] } });
+  Object.defineProperty(event, 'dataTransfer', {
+    value: { items: [item], files: [file] },
+  });
   act(() => {
-    document.dispatchEvent(event);
+    target.dispatchEvent(event);
   });
   return event;
 }
@@ -389,6 +391,22 @@ describe('App', () => {
     await waitFor(() => expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml));
     act(() => void undo(editorView()));
     expect(yamlText()).toBe(SAMPLE_MAPS[1].yaml);
+  });
+
+  it('does not paste a file dropped on the YAML into the map it replaces', async () => {
+    const { store } = await openApp();
+    type(`${SAMPLE_MAPS[0].yaml}# mine\n`);
+    const pane = document.querySelector('.cm-content') as HTMLElement;
+    const { handle } = fakeFileHandle('tiny.hexmap.yaml', TINY_YAML);
+    // Opening is slow enough for the text editor's own drop handling to finish first.
+    vi.spyOn(File.prototype, 'text').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return TINY_YAML;
+    });
+    dropFile(new File([TINY_YAML], 'tiny.hexmap.yaml'), handle, pane);
+    await waitFor(() => expect(yamlText()).toBe(TINY_YAML));
+    const left = (await store.list()).find(({ name }) => name.startsWith('battle'));
+    expect(left?.draft).toBe(`${SAMPLE_MAPS[0].yaml}# mine\n`);
   });
 
   it('saves a dropped file back to itself', async () => {

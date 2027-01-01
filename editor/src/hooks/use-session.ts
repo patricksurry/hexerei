@@ -6,7 +6,7 @@ import {
   pickMapFile,
   pickSaveTarget,
   readMapFile,
-  requestWriteAccess,
+  requestAccess,
   writeMapFile,
 } from '../lib/map-files';
 import { SAMPLE_MAPS } from '../lib/sample-maps';
@@ -25,7 +25,8 @@ import { downloadFile } from '../utils/download';
 
 /** Changes pause this long before they are kept. */
 const AUTOSAVE_DELAY_MS = 300;
-const MAX_RECENTS = 10;
+/** How many files without unsaved work are listed; other maps are always within reach. */
+const MAX_RECENT_FILES = 10;
 const STORAGE_FAILED = 'Cannot keep your work in this browser; save to a file before leaving';
 
 export type SessionChange = Partial<MapSession> | ((session: MapSession) => Partial<MapSession>);
@@ -35,7 +36,8 @@ export interface SessionApi {
   session: MapSession | undefined;
   /** The other maps that can be resumed, newest first. */
   recents: SessionInfo[];
-  update: (change: SessionChange) => void;
+  /** Changes the current map; a change meant for another one (`forId`) is ignored. */
+  update: (change: SessionChange, forId?: string) => void;
   newMap: () => Promise<void>;
   openExample: (sampleId: string) => Promise<void>;
   open: () => Promise<void>;
@@ -50,6 +52,11 @@ export interface SessionApi {
 function messageOf(error: unknown): string {
   // A DOMException is not always an Error, but has a message all the same.
   return error instanceof Error || error instanceof DOMException ? error.message : String(error);
+}
+
+/** Whether the session holds something its file does not. */
+function hasWork(info: SessionInfo): boolean {
+  return isDirty(info) || info.hasScan;
 }
 
 /** A stored session, with the file's current text unless there is a draft to protect. */
@@ -71,7 +78,8 @@ async function overwrite(
   handle: FileSystemFileHandle,
   { name, draft, saved }: MapSession
 ): Promise<true | false | string> {
-  if (!(await requestWriteAccess(handle))) return `Not saved: access to ${name} was refused`;
+  if (!(await requestAccess(handle, 'readwrite')))
+    return `Not saved: access to ${name} was refused`;
   try {
     const onDisk = await readMapFile(handle);
     const changed = onDisk !== saved && onDisk !== draft;
@@ -116,16 +124,16 @@ export function useSession(
     }
   }, []);
 
-  /** Keeps any change not stored yet. */
-  const flush = useCallback(async () => {
+  /** Keeps any change not stored yet; false if the browser could not. */
+  const flush = useCallback(async (): Promise<boolean> => {
     clearTimeout(timer.current);
-    if (!(current.current && unstored.current)) return;
+    if (!(current.current && unstored.current)) return true;
     unstored.current = false;
-    await tryStore(
-      store.put(current.current).then(() => {
-        storageFailed.current = false;
-      })
-    );
+    const put = store.put(current.current).then(() => true);
+    const kept = (await tryStore(put)) ?? false;
+    if (kept) storageFailed.current = false;
+    else unstored.current = true;
+    return kept;
   }, [store, tryStore]);
 
   const replace = useCallback(
@@ -140,9 +148,9 @@ export function useSession(
   );
 
   const update = useCallback(
-    (change: SessionChange) => {
+    (change: SessionChange, forId?: string) => {
       const before = current.current;
-      if (!before) return;
+      if (!before || (forId !== undefined && forId !== before.id)) return;
       replace({ ...before, ...(typeof change === 'function' ? change(before) : change) });
     },
     [replace]
@@ -151,13 +159,19 @@ export function useSession(
   const listRecents = useCallback(async () => {
     const infos = (await tryStore(store.list())) ?? [];
     const others = infos.filter((info) => info.id !== current.current?.id && !isDisposable(info));
-    setRecents(others.slice(0, MAX_RECENTS));
+    const isIdleFile = (info: SessionInfo) => !(info.untitled || isDirty(info));
+    const surplus = new Set(others.filter(isIdleFile).slice(MAX_RECENT_FILES));
+    setRecents(others.filter((info) => !surplus.has(info)));
   }, [store, tryStore]);
 
   const switchTo = useCallback(
     async (next: MapSession) => {
+      let kept = await flush();
+      // Whatever was typed while the last change was being written has to be kept as well.
+      while (kept && unstored.current) kept = await flush();
       const before = current.current;
-      await flush();
+      const question = `This browser cannot keep ${before?.name}. Switch anyway and lose its unsaved work?`;
+      if (!kept && before && hasWork(toInfo(before)) && !window.confirm(question)) return;
       reporter.current(undefined);
       replace({ ...next, openedAt: Date.now() });
       if (before && before.id !== next.id && isDisposable(toInfo(before))) {
@@ -231,6 +245,13 @@ export function useSession(
       return infos.filter((_, i) => matches[i]);
     };
 
+    /** Drops a session whose file another map has taken over, unless work would go with it. */
+    const releaseFile = async (info: SessionInfo) => {
+      const other = hasWork(info) ? await store.load(info.id) : undefined;
+      if (other) await store.put({ ...other, handle: undefined, untitled: true });
+      else await store.remove(info.id);
+    };
+
     const openFile = async ({ name, text, handle }: OpenedFile) => {
       // A draft outlives reopening its file; saving it will notice if the file has changed.
       const textFor = (known: MapSession) => (isDirty(known) ? {} : { draft: text, saved: text });
@@ -263,7 +284,7 @@ export function useSession(
       await writeMapFile(handle, session.draft);
       update({ handle, name: handle.name, saved: session.draft, untitled: false });
       reporter.current(`Saved ${handle.name}`);
-      for (const { id } of await sessionsOf(handle)) await tryStore(store.remove(id));
+      for (const info of await sessionsOf(handle)) await tryStore(releaseFile(info));
       await listRecents();
     };
 
@@ -282,6 +303,10 @@ export function useSession(
 
     const revert = async (session: MapSession) => {
       const { handle, name, saved } = session;
+      // Asked first, while the user's click still allows the browser to ask.
+      if (handle && !(await requestAccess(handle, 'read'))) {
+        throw new Error(`access to ${name} was refused`);
+      }
       if (isDirty(session) && !window.confirm(`Discard your unsaved changes to ${name}?`)) return;
       const text = handle ? await readMapFile(handle) : saved;
       update({ draft: text, saved: text });

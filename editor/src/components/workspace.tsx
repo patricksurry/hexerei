@@ -12,7 +12,7 @@ import { useDebouncedValue } from '../hooks/use-debounced-value';
 import { useFileShortcuts } from '../hooks/use-file-shortcuts';
 import { useHexmapDocument } from '../hooks/use-hexmap-document';
 import { useMapEditing } from '../hooks/use-map-editing';
-import type { SessionApi } from '../hooks/use-session';
+import type { SessionApi, SessionChange } from '../hooks/use-session';
 import { useUnderlay } from '../hooks/use-underlay';
 import type { CalibrationFlow } from '../lib/calibration-flow';
 import type { HexmapDiagnostic } from '../lib/diagnostics';
@@ -114,16 +114,19 @@ function useFileDrop(onImage: (file: File) => void, onText: (file: OpenedFile) =
       const dropped = event.dataTransfer && droppedFile(event.dataTransfer);
       if (!dropped) return;
       event.preventDefault();
+      // Otherwise the YAML editor would also paste the file into the map being replaced.
+      event.stopPropagation();
       dropped.then(async ({ file, handle }) => {
         if (file.type.startsWith('image/')) handlers.current.onImage(file);
         else handlers.current.onText(await toOpenedFile(file, handle));
       });
     };
     document.addEventListener('dragover', onDragOver);
-    document.addEventListener('drop', onDrop);
+    // Captured, so that it comes before the YAML editor's own handler.
+    document.addEventListener('drop', onDrop, true);
     return () => {
       document.removeEventListener('dragover', onDragOver);
-      document.removeEventListener('drop', onDrop);
+      document.removeEventListener('drop', onDrop, true);
     };
   }, []);
 }
@@ -157,7 +160,13 @@ export interface WorkspaceProps {
 
 /** One map's YAML beside its live rendering, with an optional reference scan. */
 export function Workspace({ api, session, message, setMessage }: WorkspaceProps) {
-  const { update } = api;
+  const { update: updateSession } = api;
+  const { id } = session;
+  // Late changes, such as a calibration still being read, must not reach the next map.
+  const update = useCallback(
+    (change: SessionChange) => updateSession(change, id),
+    [updateSession, id]
+  );
   const { styleId, knobs, detail, compare, opacity } = session.view;
   const { analysis, model } = useHexmapDocument(session.draft);
   const setView = (changes: Partial<ViewSettings>) =>
