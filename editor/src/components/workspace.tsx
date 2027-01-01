@@ -30,8 +30,10 @@ import {
   styleFor,
   XRAY_STYLE_ID,
 } from '../lib/styles';
+import { simplifyPaths } from '../lib/yaml-mutations';
 import { downloadFile } from '../utils/download';
 import { FileButton } from './controls';
+import { EditMenu } from './edit-menu';
 import { FileMenu } from './file-menu';
 import { MapStage } from './map-stage';
 import { PaneDivider } from './pane-divider';
@@ -265,6 +267,13 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
     [graph, model, selected]
   );
 
+  const onSimplifyPaths = () => {
+    if (!model) return;
+    const { source, count } = simplifyPaths(session.draft, model);
+    if (count > 0) update({ draft: source });
+    setMessage(count > 0 ? `Simplified ${plural(count, 'path')}` : 'No paths to shorten');
+  };
+
   const exportName = `${baseNameOf(session.name)}-${renderStyleId}`;
   const onExportPng = () => {
     const sheet = parseViewBox(svg);
@@ -292,6 +301,10 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
           session={session}
           onExportSvg={() => downloadFile(svg, `${exportName}.svg`, 'image/svg+xml')}
           onExportPng={onExportPng}
+        />
+        <EditMenu
+          editable={editable && analysis.model !== null}
+          onSimplifyPaths={onSimplifyPaths}
         />
         <ViewMenu
           styleId={renderStyleId}

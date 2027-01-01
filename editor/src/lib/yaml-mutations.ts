@@ -15,7 +15,8 @@ import {
   type HexPathResult,
   type SegmentExits,
 } from '@hexmap/core';
-import { isSeq, type Node, type YAMLSeq } from 'yaml';
+import { hexTerrainRole } from '@hexmap/renderer';
+import { isScalar, isSeq, type Node, type YAMLSeq } from 'yaml';
 import { pairOf, rangeOf, stringValue } from './yaml-ast';
 
 /** A replacement of the text from `from` to `to`. */
@@ -72,7 +73,11 @@ interface Path {
 }
 
 function pathOf(result: HexPathResult): Path {
-  const segments = result.segments ?? [];
+  const traced = result.segments ?? [];
+  const onPath = new Set(traced.flat());
+  // The hexes inside a `fill` are in no segment; written out, they stay when `fill` cannot.
+  const inside = result.items.filter((id) => !onPath.has(id)).map((id) => [id]);
+  const segments = [...traced, ...inside];
   return { segments, exits: segments.map((_, i) => result.segmentExits?.[i] ?? {}) };
 }
 
@@ -119,10 +124,26 @@ function featuresOf(source: string): YAMLSeq | undefined {
   return isSeq(features) ? features : undefined;
 }
 
+/**
+ * Whether a feature looks the same however its atoms are connected. Lines through hexes do not,
+ * and nor does a name without a terrain, which may run along its hexes.
+ */
+function isJoinable(model: MapModel, item: unknown, geometry: GeometryType): boolean {
+  const terrain = stringValue(pairOf(item, 'terrain')?.value);
+  return geometry === 'edge' || (!!terrain && hexTerrainRole(terrain, model) !== 'path');
+}
+
+/** Writes `path` in place of an `at:` value, which may be a block that ends with its line. */
+function replaceAt(source: string, atNode: unknown, path: string): TextEdit {
+  const [from, to] = rangeOf(atNode);
+  const lineEnd = source.slice(from, to).endsWith('\n') ? '\n' : '';
+  return { from, to, insert: `${JSON.stringify(path)}${lineEnd}` };
+}
+
 /** Adds, toggles or removes an atom in the `at:` of the feature at `index`. */
 export function editFeatureAt(
   source: string,
-  hexPath: HexPath,
+  model: MapModel,
   index: number,
   atom: MapAtom,
   mode: AtomEditMode
@@ -134,6 +155,7 @@ export function editFeatureAt(
   if (at === undefined) return { ok: false, reason: `Feature #${index} has no at: text to edit` };
   if (at.trim() === BASE_PATH) return { ok: false, reason: `The ${BASE_PATH} base is not edited` };
 
+  const hexPath = hexPathFor(model);
   let result: HexPathResult;
   try {
     result = hexPath.resolve(at);
@@ -149,8 +171,31 @@ export function editFeatureAt(
   // Untouched atoms keep their inline labels; serialize() leaves out those of removed atoms.
   const { atomLabels } = result;
   const value = hexPath.serialize(path.segments, atom.geometry, path.exits, { atomLabels });
-  const [from, to] = rangeOf(atNode);
-  return { ok: true, edit: { from, to, insert: JSON.stringify(value) } };
+  const joinable = isJoinable(model, item, atom.geometry);
+  return { ok: true, edit: replaceAt(source, atNode, hexPath.simplify(value, { joinable })) };
+}
+
+/** The shorter form of the feature's path, if it has one. */
+function shortPath(model: MapModel, hexPath: HexPath, item: unknown): string | undefined {
+  const atNode = pairOf(item, 'at')?.value;
+  const at = stringValue(atNode);
+  const geometry = at === undefined ? undefined : geometryOfPath(hexPath, at);
+  // A path with a YAML anchor may also be that of another feature, which may be a line.
+  const isShared = isScalar(atNode) && atNode.anchor !== undefined;
+  if (at === undefined || geometry === undefined || isShared) return undefined;
+  const short = hexPath.simplify(at, { joinable: isJoinable(model, item, geometry) });
+  return short === at ? undefined : short;
+}
+
+/** Shortens the path of every feature that allows it, and counts them. */
+export function simplifyPaths(source: string, model: MapModel): { source: string; count: number } {
+  const hexPath = hexPathFor(model);
+  const edits = (featuresOf(source)?.items ?? []).flatMap((item) => {
+    const path = shortPath(model, hexPath, item);
+    return path === undefined ? [] : [replaceAt(source, pairOf(item, 'at')?.value, path)];
+  });
+  // From the end, so that the offsets of the edits still to come stay right.
+  return { source: edits.reduceRight(applyEdit, source), count: edits.length };
 }
 
 export interface FeatureStub {

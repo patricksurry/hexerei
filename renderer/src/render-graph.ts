@@ -122,7 +122,7 @@ function pointRoleByName(terrain: string): HexTerrainRole | undefined {
 }
 
 /** Follows the declared kind; names decide what kind of point, and stand in for a missing kind. */
-function hexTerrainRole(terrain: string, model: MapModel): HexTerrainRole {
+export function hexTerrainRole(terrain: string, model: MapModel): HexTerrainRole {
   const def = model.terrainDefs('hex').get(terrain);
   // Edge terrain (e.g. a river) traced hex by hex is a line through those hexes, not an area.
   if (!def)

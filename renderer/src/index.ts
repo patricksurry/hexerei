@@ -19,7 +19,7 @@ export {
   solveEdgeChain,
   solveHexPath,
 } from './organic-geometry.js';
-export { buildRenderGraph, type RenderGraphOptions } from './render-graph.js';
+export { buildRenderGraph, hexTerrainRole, type RenderGraphOptions } from './render-graph.js';
 
 export {
   classicStyle,

@@ -86,10 +86,10 @@ export function useMapEditing(input: MapEditingInput) {
 
   /** Edits the selected feature; clicks snap to its own geometry, once it has one. */
   const onEditClick = (world: Point, mode: AtomEditMode, index: number) => {
-    if (!(model && graph && hexPath)) return;
+    if (!(model && graph)) return;
     const atom = atomAtPoint(model, graph, world, featureGeometry(model.features[index]));
     if (!atom) return;
-    const result = editFeatureAt(yaml, hexPath, index, atom, mode);
+    const result = editFeatureAt(yaml, model, index, atom, mode);
     if (result.ok) setYaml(applyEdit(yaml, result.edit));
     setMessage(result.ok ? undefined : result.reason);
   };

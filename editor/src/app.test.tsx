@@ -113,13 +113,15 @@ async function openTinyFile(): Promise<FakeFile> {
   return file;
 }
 
+type MenuName = 'File' | 'Edit' | 'View' | 'Underlay';
+
 /** Opens one of the menus, unless it is open already. */
-function openMenu(name: 'File' | 'View' | 'Underlay') {
+function openMenu(name: MenuName) {
   const button = screen.getByRole('button', { name });
   if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
 }
 
-function choose(menu: 'File' | 'View' | 'Underlay', item: string | RegExp) {
+function choose(menu: MenuName, item: string | RegExp) {
   openMenu(menu);
   fireEvent.click(screen.getByRole('button', { name: item }));
 }
@@ -322,6 +324,40 @@ describe('App', () => {
       clickHex('2909', { shiftKey: true });
       expect(yamlText()).toBe(before);
       expect(statusBar()).toHaveTextContent('Select a feature first');
+    });
+  });
+
+  describe('Simplify Paths', () => {
+    const Long = `${TINY_YAML}terrain:
+  hex: { forest: {} }
+features:
+  - at: "0101 0102 0103"
+    terrain: forest
+  - at: "0301 - 0302 - 0303"
+    terrain: forest
+`;
+    const Short = Long.replace('0101 0102 0103', '0101 - 0103').replace('- 0302 ', '');
+
+    it('shortens every path as one undo step, and says how many', async () => {
+      await openApp();
+      type(Long);
+      await waitFor(() => expect(svgTitle()).not.toBe('Battle for Moscow'));
+      choose('Edit', 'Simplify Paths');
+      expect(yamlText()).toBe(Short);
+      expect(statusBar()).toHaveTextContent('Simplified 2 paths');
+      choose('Edit', 'Simplify Paths');
+      expect(statusBar()).toHaveTextContent('No paths to shorten');
+      act(() => void undo(editorView()));
+      expect(yamlText()).toBe(Long);
+    });
+
+    it('waits until the YAML is a map again', async () => {
+      await openApp();
+      type(`${Long}oops: [`);
+      openMenu('Edit');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Simplify Paths' })).toBeDisabled()
+      );
     });
   });
 
