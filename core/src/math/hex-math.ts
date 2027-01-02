@@ -1,3 +1,5 @@
+import { readLabel, writeLabel } from './hex-label.js';
+
 /**
  * Pure mathematical functions for Hexagonal Grids using Cube Coordinates.
  * Based on Red Blob Games algorithms.
@@ -350,15 +352,7 @@ export function formatHexLabel(
   const offset = cubeToOffset(hex, orientation);
   const col = offset.x + firstCol;
   const row = offset.y + firstRow;
-
-  switch (labelFormat) {
-    case 'XX.YY':
-      return `${String(col).padStart(2, '0')}.${String(row).padStart(2, '0')}`;
-    case 'AYY':
-      return `${String.fromCharCode(64 + col)}${String(row).padStart(2, '0')}`;
-    default:
-      return `${String(col).padStart(2, '0')}${String(row).padStart(2, '0')}`;
-  }
+  return writeLabel({ col, row }, labelFormat);
 }
 
 export function parseHexLabel(
@@ -368,31 +362,9 @@ export function parseHexLabel(
   firstCol: number = 0,
   firstRow: number = 0
 ): Cube {
-  let col: number;
-  let row: number;
-
-  switch (labelFormat) {
-    case 'XX.YY': {
-      const parts = label.split('.');
-      col = parseInt(parts[0], 10);
-      row = parseInt(parts[1], 10);
-      break;
-    }
-    case 'AYY': {
-      col = label.charCodeAt(0) - 64;
-      row = parseInt(label.slice(1), 10);
-      break;
-    }
-    default: {
-      const colStr = label.slice(0, -2);
-      const rowStr = label.slice(-2);
-      col = parseInt(colStr, 10);
-      row = parseInt(rowStr, 10);
-      break;
-    }
-  }
-
-  return offsetToCube(col - firstCol, row - firstRow, orientation);
+  const coordinates = readLabel(label, labelFormat);
+  if (!coordinates) throw new Error(`'${label}' is not a hex label in the format ${labelFormat}`);
+  return offsetToCube(coordinates.col - firstCol, coordinates.row - firstRow, orientation);
 }
 
 export function vertexPoint(
@@ -482,4 +454,43 @@ export function getEdgeNeighbors(boundaryId: string): string[] {
   neighbors.push(getCanonicalBoundaryId(hexB, nextNeighbor));
 
   return neighbors;
+}
+
+/**
+ * Both ends of an edge, in coordinates where each step along an edge changes one of them by one.
+ * A vertex is the sum of its three hexes, which is a third of a unit off in each direction.
+ */
+function edgeEnds(boundaryId: string): Cube[] {
+  const { hexA, hexB } = parseBoundaryId(boundaryId);
+  const direction = boundaryDirection(hexA, boundaryId);
+  if (!hexB || direction === null) throw new Error(`No route along the edge ${boundaryId}`);
+  return [direction + 5, direction + 1].map((side) => {
+    const sum = hexAdd(hexAdd(hexA, hexB), hexNeighbor(hexA, side % 6));
+    return { q: Math.ceil(sum.q / 3), r: Math.ceil(sum.r / 3), s: Math.ceil(sum.s / 3) };
+  });
+}
+
+/**
+ * The shortest route along edges from one edge to another, both included, as boundary IDs.
+ *
+ * The distance left is known exactly, so each step just takes an edge that is nearer. Where several
+ * are, it takes the first in the order of `getEdgeNeighbors`, or the last if `flip`.
+ */
+export function edgeLine(from: string, to: string, flip: boolean = false): string[] {
+  const goals = edgeEnds(to);
+  const distance = (edge: string): number => {
+    if (edge === to) return 0;
+    const gaps = edgeEnds(edge).flatMap((end) =>
+      goals.map((goal) =>
+        [end.q - goal.q, end.r - goal.r, end.s - goal.s].reduce((sum, d) => sum + Math.abs(d), 0)
+      )
+    );
+    return Math.min(...gaps) + 1;
+  };
+  const route = [from];
+  for (let left = distance(from); left > 0; left--) {
+    const nearer = getEdgeNeighbors(route[route.length - 1]).filter((e) => distance(e) < left);
+    route.push(nearer[flip ? nearer.length - 1 : 0]);
+  }
+  return route;
 }

@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import * as Hex from './hex-math.js';
 import {
   createHex,
+  createRectangularGrid,
   edgeEndpoints,
+  edgeLine,
   formatHexLabel,
+  getCanonicalBoundaryId,
+  getEdgeNeighbors,
   hexId,
+  hexNeighbor,
   parseBoundaryId,
   parseHexLabel,
   parseVertexId,
@@ -65,6 +70,46 @@ describe('Hex Math', () => {
     });
   });
 
+  describe('edgeLine', () => {
+    /** The first route that a breadth-first search finds: slow, but plainly right. */
+    const searched = (from: string, to: string): string[] => {
+      const cameFrom = new Map<string, string | undefined>([[from, undefined]]);
+      for (const edge of cameFrom.keys()) {
+        if (cameFrom.has(to)) break;
+        for (const next of getEdgeNeighbors(edge))
+          if (!cameFrom.has(next)) cameFrom.set(next, edge);
+      }
+      const route: string[] = [];
+      for (let at: string | undefined = to; at; at = cameFrom.get(at)) route.unshift(at);
+      return route;
+    };
+    const starts = [0, 1, 2].map((dir) => {
+      const hex = createHex(0, 0);
+      return getCanonicalBoundaryId(hex, hexNeighbor(hex, dir));
+    });
+    const ends = createRectangularGrid(11, 11, 'flat-down', -5, -5).flatMap((hex) =>
+      [0, 1, 2].map((dir) => getCanonicalBoundaryId(hex, hexNeighbor(hex, dir)))
+    );
+
+    it.each(starts)('is the route a search from %s finds first', (from) => {
+      for (const to of ends) expect(edgeLine(from, to)).toEqual(searched(from, to));
+    });
+
+    it.each(starts)('is as short when flipped, and differs if it can, from %s', (from) => {
+      let different = 0;
+      for (const to of ends) {
+        const [plain, flipped] = [edgeLine(from, to), edgeLine(from, to, true)];
+        expect(flipped).toHaveLength(plain.length);
+        expect([flipped[0], flipped.at(-1)]).toEqual([from, to]);
+        flipped.slice(1).forEach((edge, i) => {
+          expect(getEdgeNeighbors(flipped[i])).toContain(edge);
+        });
+        if (flipped.join() !== plain.join()) different++;
+      }
+      expect(different).toBeGreaterThan(ends.length / 2);
+    });
+  });
+
   describe('Label Formatting', () => {
     it('XXYY format with first=[1,1]', () => {
       const hex = createHex(0, 0, 0);
@@ -114,6 +159,10 @@ describe('Hex Math', () => {
       const parsed = parseHexLabel(label, 'XX.YY', 'flat-down', 1, 1);
       expect(parsed.q).toBe(hex.q);
       expect(parsed.r).toBe(hex.r);
+    });
+
+    it('refuses what is not a label', () => {
+      expect(() => parseHexLabel('01-01', 'XXYY', 'flat-down')).toThrow('not a hex label');
     });
 
     it('round-trips AYY', () => {

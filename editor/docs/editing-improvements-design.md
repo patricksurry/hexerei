@@ -34,8 +34,6 @@ Moscow the lists shrank from 805 to 490 characters.
 - Separate atoms are joined only in runs of three or more, and only where that cannot change the
   drawing. Separate hexes of a road or railroad are never joined, as that would connect them.
 - Atoms are not reordered, and `fill` is not introduced.
-- Hexsides too far apart for the route search (somewhere past 8 columns) are an error, shown as a
-  problem. The far end used to be dropped without a word.
 
 It is applied in two places:
 

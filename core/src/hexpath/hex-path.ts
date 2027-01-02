@@ -1,3 +1,4 @@
+import { readLabel } from '../math/hex-label.js';
 import * as Hex from '../math/hex-math.js';
 import type { MeshMap } from '../mesh/types.js';
 import type { GeometryType, HexPathResult, SegmentExits } from './types.js';
@@ -114,9 +115,13 @@ const STEP = /^(\d*)\*?(n|ne|se|s|sw|nw|e|w)$/i;
 /** What a path may hold, besides atoms, for `simplify` to touch it. */
 const PLAIN_OPERATORS: readonly string[] = ['-', '~', ','];
 
+/** Labels that are read on every map, whatever its own format. */
+const COMMON_FORMATS: readonly string[] = ['AY', 'XXYY'];
+
 /** Options passed to HexPath constructor — all fields optional (defaults applied). */
 export interface HexPathOptions {
-  labelFormat?: string; // "CCRR", "RRCC", "Axx", etc.
+  /** A label pattern, e.g. "XXYY", "RRCC", "AYY" or "XX.YY". */
+  labelFormat?: string;
   orientation?: Hex.Orientation;
   firstCol?: number;
   firstRow?: number;
@@ -462,11 +467,7 @@ export class HexPath {
           const flip = cursor.pendingConnector === 'flipped';
           if (cursor.type === 'edge' && cursor.currentSegment.length > 0) {
             const lastEdgeId = cursor.currentSegment[cursor.currentSegment.length - 1];
-            const edgePath = this.resolveEdgeShortestPath(lastEdgeId, id, flip);
-            if (!edgePath) {
-              const [from, to] = [lastEdgeId, id].map((edge) => this.idToAtom(edge, 'edge'));
-              throw new Error(`Hexsides ${from} and ${to} are too far apart to connect`);
-            }
+            const edgePath = Hex.edgeLine(lastEdgeId, id, flip);
             applyIds(edgePath.slice(1));
           } else {
             const pathBetween = this.resolveShortestPath(cursor.lastHex, cube, flip);
@@ -594,24 +595,20 @@ export class HexPath {
     }
 
     if (type === 'edge') {
-      const { hexA, direction } = Hex.parseBoundaryId(id);
-      const dir = direction ?? Hex.boundaryDirection(hexA, id);
-      return dir === null ? this.idToAtom(Hex.hexId(hexA), 'hex') : this.formatEdgeAtom(hexA, dir);
+      const { hexA, hexB, direction } = Hex.parseBoundaryId(id);
+      const hex = hexB && !this.isOnMap(hexA) && this.isOnMap(hexB) ? hexB : hexA;
+      const dir = direction ?? Hex.boundaryDirection(hex, id);
+      return dir === null ? this.idToAtom(Hex.hexId(hex), 'hex') : this.formatEdgeAtom(hex, dir);
     }
 
     if (type === 'vertex') {
-      const parts = Hex.parseVertexId(id);
-      const label = Hex.formatHexLabel(parts[0], labelFormat, orientation, firstCol, firstRow);
-      const isPointy = top === 'pointy';
-      for (let i = 0; i < 6; i++) {
-        const n1 = Hex.hexId(Hex.hexNeighbor(parts[0], i));
-        const n2 = Hex.hexId(Hex.hexNeighbor(parts[0], (i + 1) % 6));
-        const ids = parts.map(Hex.hexId);
-        if (ids.includes(n1) && ids.includes(n2)) {
-          return `${label}.${(i - (isPointy ? 1 : 0) + 6) % 6}`;
+      const hexes = Hex.parseVertexId(id);
+      const hex = hexes.find((part) => this.isOnMap(part)) ?? hexes[0];
+      for (let corner = 0; corner < 6; corner++) {
+        if (Hex.getCanonicalVertexId(hex, corner, top) === id) {
+          return `${this.idToAtom(Hex.hexId(hex), 'hex')}.${corner}`;
         }
       }
-      return label;
     }
 
     return id; // fallback
@@ -732,9 +729,9 @@ export class HexPath {
     return reach;
   }
 
-  /** The atoms that `from - to` names; none if they are too far apart. */
+  /** The atoms that `from - to` names. */
   private routeBetween(from: string, to: string, type: GeometryType): string[] {
-    if (type === 'edge') return this.resolveEdgeShortestPath(from, to) ?? [];
+    if (type === 'edge') return Hex.edgeLine(from, to);
     const route = this.resolveShortestPath(Hex.hexFromId(from), Hex.hexFromId(to));
     return route.map((cube) => this.formatId(cube));
   }
@@ -753,6 +750,11 @@ export class HexPath {
     return this.formatEdgeAtom(terminal, direction);
   }
 
+  /** Atoms on the border are named from the map's side, as the other may have no proper label. */
+  private isOnMap(hex: Hex.Cube): boolean {
+    return this.mesh.getHex(Hex.hexId(hex)) !== undefined;
+  }
+
   private formatEdgeAtom(hex: Hex.Cube, direction: number): string {
     const top = Hex.orientationTop(this.options.orientation);
     const label = this.idToAtom(this.formatId(hex), 'hex');
@@ -764,10 +766,7 @@ export class HexPath {
     if (STEP.test(token)) return true;
     // Cube coordinates: -1,2,-1
     if (/^-?\d+,-?\d+,-?\d+$/.test(token)) return true;
-    // CCRR coordinates: 0101, 0101/N, 0101.N, 0101@2
-    if (/^\d{4}(?:[/.@].*)?$/.test(token)) return true;
-    // Alpha coordinates: a1, B10, a1/N, a1.N, a1@2
-    if (/^[a-z]+\d+(?:[/.@].*)?$/i.test(token)) return true;
+    if (this.readLabel(token)) return true;
     // Quoted labels: 'some label'
     if (/^'[^']*'$/.test(token)) return true;
     return false;
@@ -837,54 +836,31 @@ export class HexPath {
       return { id: token, type: 'hex', hex: Hex.hexFromId(token) };
     }
 
-    // Alpha1 notation (e.g. A1, B10)
-    const alphaMatch = token.match(/^([a-z]+)(\d+)(?:(?:\/|\.|@)(.*))?$/i);
-    if (alphaMatch) {
-      const colStr = alphaMatch[1].toLowerCase();
-      const row = parseInt(alphaMatch[2], 10);
-      let col = 0;
-      for (let i = 0; i < colStr.length; i++) {
-        col = col * 26 + (colStr.charCodeAt(i) - 'a'.charCodeAt(0) + 1);
-      }
-      // Use raw col/row directly - offsetToCube handles stagger parity correctly for Alpha1
-      const cube = Hex.offsetToCube(col, row, this.options.orientation);
-      return this.resolveSuffix(cube, token, alphaMatch[3]);
-    }
+    const label = this.readLabel(token);
+    if (!label) return null;
+    // The numbers are used as they are: offsetToCube handles stagger parity.
+    const hex = Hex.offsetToCube(label.col, label.row, this.options.orientation);
+    return this.resolveSuffix(hex, label.suffix);
+  }
 
-    // CCRR notation (e.g. 0101)
-    const numericMatch = token.match(/^(\d{4})(?:(?:\/|\.|@)(.*))?$/);
-    if (numericMatch) {
-      const coords = numericMatch[1];
-      const format = this.options.labelFormat;
-      let col: number;
-      let row: number;
-      if (format === 'RRCC') {
-        row = parseInt(coords.substring(0, 2), 10);
-        col = parseInt(coords.substring(2, 4), 10);
-      } else {
-        col = parseInt(coords.substring(0, 2), 10);
-        row = parseInt(coords.substring(2, 4), 10);
-      }
-      // Use raw col/row directly - offsetToCube handles stagger parity
-      const cube = Hex.offsetToCube(col, row, this.options.orientation);
-      return this.resolveSuffix(cube, token, numericMatch[2]);
+  /** Reads an atom's label in the map's own format, else as letters and digits or as four digits. */
+  private readLabel(token: string) {
+    for (const format of [this.options.labelFormat, ...COMMON_FORMATS]) {
+      const label = readLabel(token, format);
+      if (label) return label;
     }
-
-    return null;
+    return undefined;
   }
 
   /** Applies an atom's edge/vertex suffix (`/N`, `.2`, `@12`), if any, to its labelled hex. */
-  private resolveSuffix(hex: Hex.Cube, token: string, suffix?: string): ResolvedAtom | null {
+  private resolveSuffix(hex: Hex.Cube, suffix: string): ResolvedAtom | null {
     const hexId = Hex.hexId(hex);
-    const type = this.inferType(token);
-    if (type === 'hex') return { id: hexId, type, hex };
-    if (!suffix) return null;
-
-    const isHour = !(token.includes('/') || token.includes('.'));
-    const direction = isHour ? parseInt(suffix, 10).toString() : suffix;
-    const id =
-      type === 'edge' ? this.resolveEdge(hexId, direction) : this.resolveVertex(hexId, direction);
-    return { id, type, hex };
+    const [mark, name] = [suffix.slice(0, 1), suffix.slice(1)];
+    if (!mark) return { id: hexId, type: 'hex', hex };
+    if (!name) return null;
+    if (mark === '.') return { id: this.resolveVertex(hexId, name), type: 'vertex', hex };
+    const direction = mark === '@' ? parseInt(name, 10).toString() : name;
+    return { id: this.resolveEdge(hexId, direction), type: 'edge', hex };
   }
 
   private resolveEdge(hexId: string, dirOrHour: string): string {
@@ -896,7 +872,9 @@ export class HexPath {
 
   private resolveVertex(hexId: string, dirOrHour: string): string {
     const cube = Hex.hexFromId(hexId);
-    const dirIndex = this.parseDirection(dirOrHour);
+    // A digit is the number of the corner, as idToAtom writes it; hours follow an `@`.
+    const isCorner = /^[0-5]$/.test(dirOrHour);
+    const dirIndex = isCorner ? Number(dirOrHour) : this.parseDirection(dirOrHour);
     return Hex.getCanonicalVertexId(cube, dirIndex, Hex.orientationTop(this.options.orientation));
   }
 
@@ -909,13 +887,6 @@ export class HexPath {
 
   private formatId(cube: Hex.Cube): string {
     return Hex.hexId(cube);
-  }
-
-  private inferType(token: string): GeometryType {
-    if (token.includes('/')) return 'edge';
-    if (token.includes('.')) return 'vertex';
-    if (token.includes('@')) return 'edge';
-    return 'hex';
   }
 
   private resolveShortestPath(start: Hex.Cube, end: Hex.Cube, flip: boolean = false): Hex.Cube[] {
@@ -931,59 +902,6 @@ export class HexPath {
     let nudge = (base * parity) as 1 | -1;
     if (flip) nudge = nudge === 1 ? -1 : 1;
     return Hex.hexLine(start, end, nudge);
-  }
-
-  /**
-   * BFS shortest path between two edges in the edge adjacency graph.
-   * Two edges are adjacent if they share a vertex.
-   * Returns the sequence of boundary IDs from start to end (inclusive), or undefined if the end
-   * is further away than the search goes.
-   *
-   * Note: flip (~ operator) is best-effort — BFS marks nodes visited globally,
-   * so alternate paths sharing intermediate nodes with the first path won't be
-   * found. This matches the hex path ~ semantics (best-effort alternate).
-   */
-  private resolveEdgeShortestPath(
-    startId: string,
-    endId: string,
-    flip: boolean = false
-  ): string[] | undefined {
-    if (startId === endId) return [startId];
-
-    const MaxVisited = 1000;
-    const visited = new Set<string>([startId]);
-    const queue: string[][] = [[startId]];
-    const foundPaths: string[][] = [];
-    let foundDepth = -1;
-
-    while (queue.length > 0 && visited.size < MaxVisited) {
-      const path = queue.shift()!;
-
-      // If we already found paths at a certain depth, don't go deeper
-      if (foundDepth >= 0 && path.length > foundDepth) break;
-
-      const current = path[path.length - 1];
-      const neighbors = Hex.getEdgeNeighbors(current);
-
-      for (const neighbor of neighbors) {
-        if (neighbor === endId) {
-          const newPath = [...path, neighbor];
-          foundPaths.push(newPath);
-          foundDepth = newPath.length;
-          if (foundPaths.length >= 2) break;
-          continue;
-        }
-
-        if (!visited.has(neighbor)) {
-          visited.add(neighbor);
-          queue.push([...path, neighbor]);
-        }
-      }
-
-      if (foundPaths.length >= 2) break;
-    }
-
-    return flip && foundPaths.length > 1 ? foundPaths[1] : foundPaths[0];
   }
 
   private fill(boundaryIds: string[]): string[] {

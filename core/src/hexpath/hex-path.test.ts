@@ -897,6 +897,19 @@ describe('HexPath RFC Compliance', () => {
       expect(atom).toBe('0101/SE');
     });
 
+    it.each(Hex.ORIENTATIONS)('reads back each corner it writes on a %s map', (orientation) => {
+      const grid = Hex.createRectangularGrid(5, 5, orientation, 0, 0);
+      const options = { orientation, firstCol: 0, firstRow: 0 };
+      const path = new HexPath(new HexMesh(grid, { layout: { orientation } }), options);
+      const top = Hex.orientationTop(orientation);
+      for (const hex of grid) {
+        for (let corner = 0; corner < 6; corner++) {
+          const id = Hex.getCanonicalVertexId(hex, corner, top);
+          expect(path.resolve(path.idToAtom(id, 'vertex')).items).toEqual([id]);
+        }
+      }
+    });
+
     it('round-trips vertex through resolve and idToAtom', () => {
       const result = hexPath.resolve('0101.0');
       expect(result.items).toHaveLength(1);
@@ -1264,9 +1277,69 @@ describe('HexPath RFC Compliance', () => {
     });
   });
 
-  it('refuses to connect hexsides too far apart to find a route, rather than drop one', () => {
-    expect(() => hexPath.resolve('0120/N - 2120/N')).toThrow(/0120\/N|0119\/S/);
-    expect(() => hexPath.simplify('0120/N - 2120/N')).toThrow('too far apart');
+  it('connects hexsides at any distance', () => {
+    const { items } = hexPath.resolve('0120/N - 9920/N');
+    expect(items.length).toBeGreaterThan(150);
+    expect(items.at(-1)).toBe(hexPath.resolve('9920/N').items[0]);
+    for (let i = 1; i < items.length; i++) {
+      expect(Hex.getEdgeNeighbors(items[i - 1])).toContain(items[i]);
+    }
+    expect(hexPath.simplify('0120/N - 9920/N')).toBe('0120/N - 9920/N');
+  });
+
+  describe('label formats', () => {
+    it.each([
+      ['XX.YY', '03.04'],
+      ['RRCC', '0403'],
+      ['YYXX', '0403'],
+      ['CCRR', '0304'],
+      ['XXXYY', '00304'],
+      ['AYY', 'C04'],
+      ['AY', 'C4'],
+      ['(X,Y)', '(3,4)'],
+      ['X-Y', '3-4'],
+    ])('reads and writes %s labels such as %s', (labelFormat, label) => {
+      const path = new HexPath(mesh, { labelFormat, firstCol: 0, firstRow: 0 });
+      const plain = new HexPath(mesh, { labelFormat: 'XXYY', firstCol: 0, firstRow: 0 });
+      for (const [suffix, type] of [
+        ['', 'hex'],
+        ['/N', 'edge'],
+        ['.2', 'vertex'],
+        ['@12', 'edge'],
+      ] as const) {
+        const result = path.resolve(`${label}${suffix}`);
+        expect(result).toEqual(plain.resolve(`0304${suffix}`));
+        expect(result.type).toBe(type);
+        const written = path.serialize(result.segments ?? [], type);
+        expect(path.resolve(written).items).toEqual(result.items);
+        if (type === 'hex') expect(written).toBe(label);
+      }
+      const row = plain.resolve('0304 - 0804, 0102');
+      const written = path.serialize(row.segments ?? [], 'hex');
+      expect(path.resolve(written)).toEqual(row);
+    });
+
+    it.each([
+      ['0000/NW', 'edge'],
+      ['0000/SW', 'edge'],
+      ['0300/N', 'edge'],
+      ['0000.3', 'vertex'],
+      ['0000.4', 'vertex'],
+    ] as const)('names %s on the border from the hex on the map', (atom, type) => {
+      const path = new HexPath(mesh, { firstCol: 0, firstRow: 0 });
+      expect(path.idToAtom(path.resolve(atom).items[0], type)).toBe(atom);
+    });
+
+    it('goes on past column Z', () => {
+      const path = new HexPath(mesh, { labelFormat: 'AYY', firstCol: 0, firstRow: 0 });
+      const { segments = [] } = path.resolve('Z01, AA01, AB02');
+      expect(path.serialize(segments, 'hex')).toBe('Z01, AA01, AB02');
+    });
+
+    it('still reads four digits and letters on a map with another format', () => {
+      const path = new HexPath(mesh, { labelFormat: 'XX.YY', firstCol: 0, firstRow: 0 });
+      expect(path.resolve('0304 C4').items).toEqual(path.resolve('03.04').items);
+    });
   });
 
   describe('simplify', () => {
@@ -1297,10 +1370,10 @@ describe('HexPath RFC Compliance', () => {
     });
 
     it('leaves alone a path whose short form cannot be read back', () => {
-      // Labels such as 01.02 are written, but not read.
-      const dotted = new HexPath(mesh, { labelFormat: 'XX.YY' });
-      const cubes = '0,0,0 - 0,1,-1 - 0,2,-2';
-      expect(dotted.simplify(cubes)).toBe(cubes);
+      // The label of a hex in column -1 is -100, which is not read.
+      const cubes = '-1,0,1 - -1,1,0 - -1,2,-1';
+      const zeroBased = new HexPath(mesh, { firstCol: 0, firstRow: 0 });
+      expect(zeroBased.simplify(cubes)).toBe(cubes);
     });
 
     it('keeps inline labels and the hexsides a path leaves by', () => {

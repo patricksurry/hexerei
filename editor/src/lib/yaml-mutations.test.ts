@@ -276,8 +276,8 @@ describe('simplifyPaths', () => {
   });
 });
 
-describe('paths that cannot be written back', () => {
-  const big = (layout: string, paths: string[]) => `hexmap: "1.0"
+describe('rivers on other maps', () => {
+  const riverMap = (layout: string, at: string) => `hexmap: "1.0"
 layout:
   orientation: flat-down
   ${layout}
@@ -285,27 +285,48 @@ terrain:
   edge:
     river: {}
 features:
-${paths.map((path) => `  - at: "${path}"\n    terrain: river\n`).join('')}`;
-  const wide = 'all: "0101 - 4001 - 4040 - 0140 fill"';
-
-  it('keeps the far end of a river too long to connect, and says so on a click', () => {
-    const source = big(wide, ['0120/N - 2120/N', '0101/N']);
+  - at: "${at}"
+    terrain: river
+`;
+  const click = (source: string, atom: string, mode: AtomEditMode) => {
     const map = MapModel.load(source);
-    expect(simplifyPaths(source, map)).toEqual({ source, count: 0 });
-    const [id] = hexPathFor(map).resolve('2120/N').items;
-    const result = editFeatureAt(source, map, 1, { id, geometry: 'edge' }, 'extend');
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining('too far apart') });
+    const [id] = hexPathFor(map).resolve(atom).items;
+    return editFeatureAt(source, map, 0, { id, geometry: 'edge' }, mode);
+  };
+  const edited = (source: string, atom: string, mode: AtomEditMode) => {
+    const result = click(source, atom, mode);
+    if (!result.ok) throw new Error(result.reason);
+    return applyEdit(source, result.edit);
+  };
+
+  it('extends a river right across a big map', () => {
+    const layout = 'all: "0101 - 4001 - 4040 - 0140 fill"';
+    const yaml = edited(riverMap(layout, '0120/N'), '3820/N', 'extend');
+    const river = MapModel.load(yaml).features[0];
+    expect(river.edgeIds?.length).toBeGreaterThan(50);
   });
 
-  it('leaves a map alone whose labels cannot be read back, and says so on a click', () => {
-    const source = big('label: XX.YY\n  all: "0101 - 0501 - 0505 - 0105 fill"', [
-      '0101/N - 0201/N - 0301/N',
-    ]);
-    const map = MapModel.load(source);
-    expect(simplifyPaths(source, map)).toEqual({ source, count: 0 });
-    const [id] = hexPathFor(map).resolve('0303/N').items;
-    const result = editFeatureAt(source, map, 0, { id, geometry: 'edge' }, 'toggle');
-    expect(result).toEqual({ ok: false, reason: expect.stringContaining('cannot be written') });
+  it('writes the labels of the map', () => {
+    const layout = 'label: XX.YY\n  all: "01.01 - 05.01 - 05.05 - 01.05 fill"';
+    const yaml = edited(riverMap(layout, '03.03/N'), '01.01/N', 'toggle');
+    expect(yaml).toMatch(/at: "03\.0\d\/[NS], 01\.01\/N"/);
+  });
+
+  it('traces the border of a map that starts at 0000', () => {
+    const layout = 'all: "0000 - 0500 - 0505 - 0005 fill"';
+    expect(edited(riverMap(layout, '0000/NW'), '0000/SW', 'toggle')).toContain(
+      'at: "0000/NW, 0000/SW"'
+    );
+  });
+
+  it('says so when it cannot write a path, and leaves it alone', () => {
+    const layout = 'all: "0101 - 0501 - 0505 - 0105 fill"';
+    const source = riverMap(layout, '9999/SE - 9999/S - 9999/SW');
+    expect(simplifyPaths(source, MapModel.load(source)).count).toBe(0);
+    expect(click(source, '9999/SE', 'remove')).toEqual({
+      ok: false,
+      reason: expect.stringContaining('cannot be written'),
+    });
   });
 });
 
