@@ -375,8 +375,6 @@ export interface LayerBreakpoints {
   scatter?: number;
   /** Fine touches: railroad sleepers, bank ripples, scalloped woodlines. */
   sleepers?: number;
-  /** Setup badges and the names of overlays. */
+  /** Setup badges. */
   badges?: number;
-  /** Names of every settlement and of waterways, not only the important places. */
-  minorLabels?: number;
 }

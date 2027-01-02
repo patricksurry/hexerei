@@ -1,6 +1,17 @@
 import type { MapModel } from '@hexmap/canvas';
 import { renderFurniture } from './furniture.js';
 import { pointSymbol, scatterGlyph, starGlyph, symbolRadius } from './glyphs.js';
+import {
+  CURVED_CLASS,
+  classToken,
+  cssUnit,
+  type FeaturePart,
+  type LabelRank,
+  OVERVIEW_LABEL_SCALE,
+  rankClass,
+  ZOOM_CSS,
+  zoomClass,
+} from './label-css.js';
 import { type CurveLabel, placeAlongCurve } from './label-placement.js';
 import {
   buildOrganicRegionPath,
@@ -20,6 +31,7 @@ import {
   type Attributes,
   element,
   escapeXml,
+  formatFactor,
   formatNumber,
   linePath,
   polygonPath,
@@ -36,12 +48,14 @@ import {
 } from './svg-defs.js';
 import type {
   BuiltInStyleId,
+  FeatureRef,
   GridMode,
   Point,
   PointFeatureKind,
   PointSymbol,
   RenderGraph,
   RenderHexCell,
+  RenderMapLabel,
   RenderOptions,
   RenderPointFeature,
   RenderRegion,
@@ -393,6 +407,61 @@ const DEFAULT_SYMBOLS: Record<PointFeatureKind, PointSymbol> = {
   vertex: 'disc',
 };
 
+/** A name or symbol, and how CSS can tell it from the others. */
+interface StyledPart extends FeatureRef {
+  part: FeaturePart;
+  /** Where CSS measures from. */
+  origin: Point;
+  /** Clockwise, in degrees. */
+  angle?: number;
+  terrain: string;
+  /** The hex it is in, if there is just one. */
+  hexId?: string;
+  /** Classes besides those that tell which feature it is. */
+  classes?: (string | undefined)[];
+  attributes?: Attributes;
+}
+
+/** Class of text that stands for no terrain. */
+const NO_TERRAIN = 'none';
+
+/**
+ * Wraps `content` in two groups. The outer one sets the origin and unit; the inner one is for CSS,
+ * and so has no transform of its own.
+ */
+function styledGroup(styled: StyledPart, content: string, ctx: RenderContext): string {
+  const { part, origin, angle = 0, terrain, tags, ids, hexId, classes = [], attributes } = styled;
+  const hexLabel = hexId && ctx.hexLabels.get(hexId);
+  const names = [
+    part,
+    classToken('terrain', terrain || NO_TERRAIN),
+    ...tags.map((tag) => classToken('tag', tag)),
+    hexLabel && classToken('hex', hexLabel),
+    ...ids.map((id) => classToken('id', id)),
+    ...classes,
+  ];
+  const turn = angle === 0 ? '' : ` rotate(${formatNumber(angle)})`;
+  const scale = `scale(${formatFactor(cssUnit(ctx.hexSize))})`;
+  return element(
+    'g',
+    { transform: `translate(${formatNumber(origin.x)} ${formatNumber(origin.y)})${turn} ${scale}` },
+    element('g', { class: names.filter(Boolean).join(' '), ...attributes }, content)
+  );
+}
+
+/** A point feature drawn in world coordinates, which are restored within its groups. */
+function symbolGroup(feature: RenderPointFeature, content: string, ctx: RenderContext): string {
+  const { kind, locationId, position, terrain, ids, tags } = feature;
+  const scale = `scale(${formatFactor(1 / cssUnit(ctx.hexSize))})`;
+  const transform = `${scale} translate(${formatNumber(-position.x)} ${formatNumber(-position.y)})`;
+  const hexId = kind === 'vertex' ? undefined : locationId;
+  return styledGroup(
+    { part: 'symbol', origin: position, terrain, ids, tags, hexId },
+    element('g', { transform }, content),
+    ctx
+  );
+}
+
 /** Point features drawn in full on the map, with their names beneath. */
 const PLACE_KINDS: PointFeatureKind[] = ['settlement', 'landmark', 'vertex'];
 
@@ -432,11 +501,10 @@ function renderBadges(ctx: RenderContext): string {
   return visiblePoints(ctx, 'badge')
     .map((badge) => {
       const town = settlements.get(badge.locationId);
-      const aside = town && {
-        x: town.x + BADGE_ASIDE.x * hexSize,
-        y: town.y + BADGE_ASIDE.y * hexSize,
-      };
-      return renderSymbol(badge, ctx, aside);
+      const position = town
+        ? { x: town.x + BADGE_ASIDE.x * hexSize, y: town.y + BADGE_ASIDE.y * hexSize }
+        : badge.position;
+      return symbolGroup({ ...badge, position }, renderSymbol(badge, ctx, position), ctx);
     })
     .join('');
 }
@@ -498,7 +566,7 @@ function renderSettlement(feature: RenderPointFeature, ctx: RenderContext): stri
     renderSymbol(feature, ctx),
     isVictoryPoint(feature) && renderVictoryStar(feature, ctx, recipe.major)
   );
-  return element('g', {}, content);
+  return symbolGroup(feature, content, ctx);
 }
 
 // --- Grid -------------------------------------------------------------------
@@ -602,55 +670,76 @@ const MAP_LABEL_TRACKING = 0.3;
 /** Drop from an anchor to the baseline of text centered on it, in ems. */
 const CENTERING_DROP = 0.35;
 
+/** A sea, marsh, forest or other landscape of this many hexes is named even on an overview. */
+const LARGE_LANDSCAPE_HEXES = 12;
+
 /** The recipe of seas and lakes, whose names are lettered in water blue. */
 const WATER_RECIPE = 'water';
 
-function labelStyle(
-  size: number,
-  attributes: Attributes,
-  { style, hexSize, detail }: RenderContext,
-  tracking = style.typography.labelTracking ?? 0
-): Attributes {
-  const fontSize = size * hexSize * detail.labelScale;
+interface Lettering {
+  /** As a fraction of hexSize. */
+  size: number;
+  /** In ems. */
+  tracking?: number;
+  attributes?: Attributes;
+}
+
+interface Label extends Omit<StyledPart, 'part' | 'classes' | 'attributes'> {
+  rank: LabelRank;
+  lettering: Lettering;
+  /** From the origin to where the name stands by default, in world units. */
+  offset?: Point;
+}
+
+/** Lengths in world units as CSS pixels. */
+function toCssPixels(length: number, { hexSize }: RenderContext): number {
+  return length / cssUnit(hexSize);
+}
+
+function letteringAttributes(lettering: Lettering, ctx: RenderContext): Attributes {
+  const { labelColor, labelTracking = 0 } = ctx.style.typography;
+  const { size, tracking = labelTracking, attributes } = lettering;
   return {
-    'font-size': fontSize,
-    'letter-spacing': tracking > 0 ? tracking * fontSize : undefined,
-    fill: style.typography.labelColor,
+    'font-size': toCssPixels(size * ctx.hexSize, ctx),
+    'letter-spacing': tracking > 0 ? `${tracking}em` : undefined,
+    fill: labelColor,
     ...attributes,
   };
 }
 
-function renderLabel(
-  text: string,
-  at: Point,
-  size: number,
-  attributes: Attributes,
-  ctx: RenderContext,
-  tracking?: number
-): string {
-  return textElement({ ...at, ...labelStyle(size, attributes, ctx, tracking) }, text);
+function renderLabel(text: string, label: Label, ctx: RenderContext): string {
+  const { rank, lettering, offset = { x: 0, y: 0 } } = label;
+  const position = ctx.defaultPositions.classFor({
+    x: toCssPixels(offset.x, ctx),
+    y: toCssPixels(offset.y, ctx),
+  });
+  const styled: StyledPart = {
+    ...label,
+    part: 'label',
+    classes: [rankClass(rank), position],
+    attributes: letteringAttributes(lettering, ctx),
+  };
+  return styledGroup(styled, textElement({}, text), ctx);
 }
 
-/** Text centered on a point, rather than standing on it. */
-function renderCenteredLabel(
-  text: string,
-  { x, y }: Point,
-  size: number,
-  attributes: Attributes,
-  ctx: RenderContext,
-  tracking?: number
-): string {
-  const drop = CENTERING_DROP * size * ctx.hexSize * ctx.detail.labelScale;
-  return renderLabel(text, { x, y: y + drop }, size, attributes, ctx, tracking);
+/** Text centered on its origin, rather than standing on it. */
+function renderCenteredLabel(text: string, label: Label, ctx: RenderContext): string {
+  const offset = { x: 0, y: CENTERING_DROP * label.lettering.size * ctx.hexSize };
+  return renderLabel(text, { ...label, offset }, ctx);
 }
 
-function labelAttributes({ style, hexSize }: RenderContext): Attributes {
-  const { labelFont, labelHaloColor, labelHaloWidth } = style.typography;
+/** Who a name that the graph knows only by its terrain and text belongs to. */
+function ownersOf(terrain: string, label: string, { graph }: RenderContext): FeatureRef {
+  return graph.labelOwners.get(terrain)?.get(label) ?? { ids: [], tags: [] };
+}
+
+function labelAttributes(ctx: RenderContext): Attributes {
+  const { labelFont, labelHaloColor, labelHaloWidth } = ctx.style.typography;
   return {
     'text-anchor': 'middle',
     'font-family': labelFont,
     stroke: labelHaloColor,
-    'stroke-width': labelHaloWidth * hexSize,
+    'stroke-width': toCssPixels(labelHaloWidth * ctx.hexSize, ctx),
     'stroke-linejoin': 'round',
     'paint-order': 'stroke',
   };
@@ -660,54 +749,59 @@ function placeLabelSize({ major }: TerrainVisualRecipe): number {
   return major ? MAJOR_LABEL_SIZE : MINOR_LABEL_SIZE;
 }
 
-/** Centered below the symbol. */
-function placeLabelPosition(feature: RenderPointFeature, ctx: RenderContext): Point {
-  const { hexSize, detail } = ctx;
+/** From a symbol to its name, centered below it. */
+function placeLabelDrop(feature: RenderPointFeature, ctx: RenderContext): number {
   const recipe = pointRecipe(feature, ctx);
-  const drop =
-    symbolRadius(recipe, hexSize) + 0.95 * placeLabelSize(recipe) * hexSize * detail.labelScale;
-  return { x: feature.position.x, y: feature.position.y + drop };
+  return symbolRadius(recipe, ctx.hexSize) + 0.95 * placeLabelSize(recipe) * ctx.hexSize;
 }
 
 function renderPlaceLabels(ctx: RenderContext): string {
   return visiblePoints(ctx, ...PLACE_KINDS)
     .map((feature) => {
-      const { label } = feature;
+      const { label, kind, locationId, position, terrain, ids, tags } = feature;
+      if (!label) return '';
       const recipe = pointRecipe(feature, ctx);
-      const isImportant = recipe.major || isVictoryPoint(feature);
-      if (!(label && (ctx.detail.settlements || isImportant))) return '';
-      const position = placeLabelPosition(feature, ctx);
-      const weight = { 'font-weight': recipe.major ? 700 : 600 };
-      return renderLabel(label, position, placeLabelSize(recipe), weight, ctx);
+      const place: Label = {
+        ...{ origin: position, terrain, ids, tags },
+        hexId: kind === 'vertex' ? undefined : locationId,
+        rank: recipe.major || isVictoryPoint(feature) ? 1 : 2,
+        lettering: {
+          size: placeLabelSize(recipe),
+          attributes: { 'font-weight': recipe.major ? 700 : 600 },
+        },
+        offset: { x: 0, y: placeLabelDrop(feature, ctx) },
+      };
+      return renderLabel(label, place, ctx);
     })
     .join('');
 }
 
 /** Names each watercourse once, along the stretch that has most room for it. */
 function renderWaterLabels(lines: TerrainLine[], ctx: RenderContext): string {
-  if (!ctx.detail.waterLabels) return '';
   const { points, style, hexSize, isVisible } = ctx;
   const obstacles = points
     .filter(({ kind }) => kind === 'settlement' || kind === 'landmark')
-    .flatMap((feature) => [feature.position, placeLabelPosition(feature, ctx)]);
-  const best = new Map<string, CurveLabel>();
-  for (const { labels, curve } of lines.filter(({ recipe }) => recipe.waterway)) {
+    .flatMap((feature) => {
+      const { x, y } = feature.position;
+      return [feature.position, { x, y: y + placeLabelDrop(feature, ctx) }];
+    });
+  const best = new Map<string, CurveLabel & { terrain: string }>();
+  for (const { labels, curve, terrain } of lines.filter(({ recipe }) => recipe.waterway)) {
     labels.forEach((label, i) => {
       const share = (i + 0.5) / labels.length;
       const placement = placeAlongCurve(curve.points, { hexSize, obstacles, share });
-      if (placement.score > (best.get(label)?.score ?? -Infinity)) best.set(label, placement);
+      if (placement.score > (best.get(label)?.score ?? -Infinity)) {
+        best.set(label, { ...placement, terrain });
+      }
     });
   }
+  const attributes = { fill: style.typography.waterLabelColor, 'font-style': 'italic' };
   return [...best]
-    .map(([label, { position, angle }]) => {
-      if (!isVisible(position)) return '';
-      const { x, y } = position;
-      const attributes = {
-        fill: style.typography.waterLabelColor,
-        'font-style': 'italic',
-        transform: `rotate(${[angle, x, y].map(formatNumber).join(' ')})`,
-      };
-      return renderLabel(label, position, WATER_LABEL_SIZE, attributes, ctx);
+    .map(([label, { position: origin, angle, terrain }]) => {
+      if (!isVisible(origin)) return '';
+      const lettering = { size: WATER_LABEL_SIZE, attributes };
+      const owners = ownersOf(terrain, label, ctx);
+      return renderLabel(label, { ...owners, origin, angle, terrain, rank: 2, lettering }, ctx);
     })
     .join('');
 }
@@ -719,33 +813,33 @@ function crestOf({ outer }: RenderRegion): Point {
   return { x: crest.reduce((sum, { x }) => sum + x, 0) / crest.length, y: top };
 }
 
-/** Overlays are named at tactical detail; landscapes once they are large enough to matter. */
-function isNamed({ modifier, hexIds }: RenderRegion, { detail }: RenderContext): boolean {
-  return modifier ? detail.regionLabels : hexIds.length >= detail.landscapeLabelMinHexes;
+/** A sea in italic water blue, other landscapes in muted italic. */
+function landscapeLettering(terrain: string, ctx: RenderContext): Lettering {
+  const italic = { 'font-style': 'italic' };
+  if (ctx.recipeKeyOf(terrain) === WATER_RECIPE) {
+    const fill = ctx.style.typography.waterLabelColor;
+    return { size: SEA_LABEL_SIZE, tracking: SEA_TRACKING, attributes: { ...italic, fill } };
+  }
+  const attributes = { ...italic, 'fill-opacity': 0.75 };
+  return { size: LANDSCAPE_LABEL_SIZE, tracking: LANDSCAPE_TRACKING, attributes };
 }
 
-/** A defense line on its crest; a sea in italic water blue, other landscapes in muted italic. */
+/** An overlay is named on its crest, close up; a landscape in its middle, sooner if it is large. */
 function renderRegionLabel(label: string, region: RenderRegion, ctx: RenderContext): string {
-  const italic = { 'font-style': 'italic' };
-  if (region.modifier) {
-    const position = crestOf(region);
-    if (!ctx.isVisible(position)) return '';
-    return renderLabel(label, position, REGION_LABEL_SIZE, { ...italic, 'fill-opacity': 0.8 }, ctx);
+  const { terrain, modifier, hexIds, labelHexId: hexId, labelAnchor: origin } = region;
+  const named = { ...ownersOf(terrain, label, ctx), origin, terrain, hexId };
+  if (modifier) {
+    const crest = crestOf(region);
+    if (!ctx.isVisible(crest)) return '';
+    const offset = { x: crest.x - origin.x, y: crest.y - origin.y };
+    const attributes = { 'font-style': 'italic', 'fill-opacity': 0.8 };
+    const lettering = { size: REGION_LABEL_SIZE, attributes };
+    return renderLabel(label, { ...named, rank: 3, lettering, offset }, ctx);
   }
-  if (!ctx.isVisible(region.labelAnchor)) return '';
-  if (ctx.recipeKeyOf(region.terrain) === WATER_RECIPE) {
-    const water = { ...italic, fill: ctx.style.typography.waterLabelColor };
-    return renderCenteredLabel(label, region.labelAnchor, SEA_LABEL_SIZE, water, ctx, SEA_TRACKING);
-  }
-  const muted = { ...italic, 'fill-opacity': 0.75 };
-  return renderCenteredLabel(
-    label,
-    region.labelAnchor,
-    LANDSCAPE_LABEL_SIZE,
-    muted,
-    ctx,
-    LANDSCAPE_TRACKING
-  );
+  if (!ctx.isVisible(origin)) return '';
+  const rank = hexIds.length >= LARGE_LANDSCAPE_HEXES ? 1 : 2;
+  const lettering = landscapeLettering(terrain, ctx);
+  return renderCenteredLabel(label, { ...named, rank, lettering }, ctx);
 }
 
 /** Names each labeled region once, on its largest part. */
@@ -757,39 +851,54 @@ function renderRegionLabels(ctx: RenderContext): string {
       if (!rival || region.hexIds.length > rival.hexIds.length) largest.set(label, region);
     }
   }
-  return [...largest]
-    .filter(([, region]) => isNamed(region, ctx))
-    .map(([label, region]) => renderRegionLabel(label, region, ctx))
-    .join('');
+  return [...largest].map(([label, region]) => renderRegionLabel(label, region, ctx)).join('');
 }
 
-/** Names of countries, seas and the like: along their line of hexes, or centered on them. */
+const MAP_LETTERING: Lettering = {
+  size: MAP_LABEL_SIZE,
+  tracking: MAP_LABEL_TRACKING,
+  attributes: { 'font-weight': 600, 'fill-opacity': 0.6 },
+};
+
+/** Text lettered along a line of hexes. */
+function renderCurvedLabel(label: RenderMapLabel, path: Point[], ctx: RenderContext): string {
+  const { id, text, ids, tags, position: origin } = label;
+  // Lettered left to right, never upside down.
+  const line = path[0].x <= path[path.length - 1].x ? path : [...path].reverse();
+  const local = line.map(({ x, y }) => ({
+    x: toCssPixels(x - origin.x, ctx),
+    y: toCssPixels(y - origin.y, ctx),
+  }));
+  const curve = ctx.defs.id(`curve-${id}`, (curveId) =>
+    element('path', { id: curveId, d: smoothPath(local), fill: 'none' })
+  );
+  const size = MAP_LABEL_SIZE * (ctx.zoom === 'overview' ? OVERVIEW_LABEL_SCALE : 1);
+  const styled: StyledPart = {
+    ...{ part: 'label', origin, terrain: '', ids, tags },
+    classes: [rankClass(1), CURVED_CLASS],
+    attributes: letteringAttributes({ ...MAP_LETTERING, size }, ctx),
+  };
+  const textPath = element('textPath', { href: `#${curve}`, startOffset: '50%' }, escapeXml(text));
+  return styledGroup(styled, element('text', {}, textPath), ctx);
+}
+
+/** Names of countries, titles and the like: along their line of hexes, or centered on them. */
 function renderMapLabels(ctx: RenderContext): string {
-  const attributes = { 'font-weight': 600, 'fill-opacity': 0.6 };
   return ctx.graph.mapLabels
-    .map(({ id, text, path, position }) => {
-      if (!path) {
-        if (!ctx.isVisible(position)) return '';
-        return renderCenteredLabel(
-          text,
-          position,
-          MAP_LABEL_SIZE,
-          attributes,
-          ctx,
-          MAP_LABEL_TRACKING
-        );
-      }
-      if (!ctx.isVisible(...path)) return '';
-      // Lettered left to right, never upside down.
-      const line = path[0].x <= path[path.length - 1].x ? path : [...path].reverse();
-      const curve = ctx.defs.id(`curve-${id}`, (curveId) =>
-        element('path', { id: curveId, d: smoothPath(line), fill: 'none' })
-      );
-      return element(
-        'text',
-        labelStyle(MAP_LABEL_SIZE, attributes, ctx, MAP_LABEL_TRACKING),
-        element('textPath', { href: `#${curve}`, startOffset: '50%' }, escapeXml(text))
-      );
+    .map((label) => {
+      const { text, path, position: origin, hexId, ids, tags } = label;
+      if (!ctx.isVisible(...(path ?? [origin]))) return '';
+      if (path) return renderCurvedLabel(label, path, ctx);
+      const free: Label = {
+        origin,
+        terrain: '',
+        hexId,
+        ids,
+        tags,
+        rank: 1,
+        lettering: MAP_LETTERING,
+      };
+      return renderCenteredLabel(text, free, ctx);
     })
     .join('');
 }
@@ -875,10 +984,11 @@ export function renderSvg(
   const viewBox = [x, y, width, height].map((value) => formatNumber(Number(value))).join(' ');
   return element(
     'svg',
-    { xmlns: 'http://www.w3.org/2000/svg', viewBox, width, height },
+    { xmlns: 'http://www.w3.org/2000/svg', class: zoomClass(ctx.zoom), viewBox, width, height },
     join(
       // The document's accessible name.
       graph.title && element('title', {}, escapeXml(graph.title)),
+      element('style', {}, escapeXml(ZOOM_CSS + ctx.defaultPositions.toString())),
       element('defs', {}, ctx.defs.toString() + plugins.defs),
       layers,
       plugins.layers

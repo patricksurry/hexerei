@@ -1,3 +1,4 @@
+import { DefaultPositions } from './label-css.js';
 import { jitterPoint } from './organic-geometry.js';
 import { boundsOf } from './polygon.js';
 import { SvgDefs } from './svg-defs.js';
@@ -37,18 +38,11 @@ export interface DetailSettings {
   /** Share of the full scatter density. */
   scatter: number;
   coords: boolean;
-  /** All settlements in full, rather than as dots with only the important ones named. */
+  /** Settlements in full, rather than as dots. */
   settlements: boolean;
-  waterLabels: boolean;
   /** Small touches: scalloped outlines, sleepers, bank ripples. */
   fine: boolean;
   badges: boolean;
-  /** Names of defense lines and other overlays. */
-  regionLabels: boolean;
-  /** Fewest hexes of a sea, marsh, forest or other landscape that is named. */
-  landscapeLabelMinHexes: number;
-  /** Enlarges labels, so that the few on an overview can still be read. */
-  labelScale: number;
 }
 
 const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
@@ -56,34 +50,22 @@ const DETAIL_SETTINGS: Record<ResolvedDetailLevel, DetailSettings> = {
     scatter: 0,
     coords: false,
     settlements: false,
-    waterLabels: false,
     fine: false,
     badges: false,
-    regionLabels: false,
-    landscapeLabelMinHexes: 12,
-    labelScale: 2,
   },
   operational: {
     scatter: 0.6,
     coords: true,
     settlements: true,
-    waterLabels: true,
     fine: false,
     badges: false,
-    regionLabels: false,
-    landscapeLabelMinHexes: 1,
-    labelScale: 1,
   },
   tactical: {
     scatter: 1,
     coords: true,
     settlements: true,
-    waterLabels: true,
     fine: true,
     badges: true,
-    regionLabels: true,
-    landscapeLabelMinHexes: 1,
-    labelScale: 1,
   },
 };
 
@@ -93,7 +75,6 @@ const DEFAULT_BREAKPOINTS: Required<LayerBreakpoints> = {
   scatter: OPERATIONAL_FROM_PX,
   sleepers: TACTICAL_FROM_PX,
   badges: TACTICAL_FROM_PX,
-  minorLabels: OPERATIONAL_FROM_PX,
 };
 
 /**
@@ -117,9 +98,6 @@ function resolveDetailSettings(
     scatter: px < from.scatter ? 0 : px < TACTICAL_FROM_PX ? thinScatter : fullScatter,
     fine: px >= from.sleepers,
     badges: px >= from.badges,
-    regionLabels: px >= from.badges,
-    settlements: px >= from.minorLabels,
-    waterLabels: px >= from.minorLabels,
   };
 }
 
@@ -149,11 +127,15 @@ export interface RenderContext {
   style: StylePack;
   hexSize: number;
   seed: number;
+  zoom: ResolvedDetailLevel;
   detail: DetailSettings;
   recipeFor: TerrainBinder;
   /** The key of the recipe that a terrain is drawn with, if the style pack has one. */
   recipeKeyOf: RecipeKeyBinder;
   defs: SvgDefs;
+  /** Labels of the hexes on the map, by ID. */
+  hexLabels: Map<string, string>;
+  defaultPositions: DefaultPositions;
   /** The whole sheet of paper: the map with its margins and header. */
   sheet: WorldRect;
   /** The strip above the map for its title and compass, if the style shows either. */
@@ -220,10 +202,13 @@ export function createRenderContext(
     style,
     hexSize,
     seed,
+    zoom: resolveDetailLevel(options, hexSize),
     detail: resolveDetailSettings(options, hexSize, style.minHexPx),
     recipeFor: bindTerrain(graph, style, options),
     recipeKeyOf: bindRecipeKeys(style, options),
     defs: new SvgDefs(style.id),
+    hexLabels: new Map(graph.hexes.map(({ id, label }) => [id, label])),
+    defaultPositions: new DefaultPositions(),
     sheet,
     header: headerHeight > 0 ? { ...sheet, maxY: margins.minY } : undefined,
     view,

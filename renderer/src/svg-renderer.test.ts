@@ -39,8 +39,63 @@ const countIn = (document: Document, selector: string) =>
 const layer = (document: Document, name: string) => document.querySelector(`[data-layer=${name}]`);
 const layerNames = (document: Document) =>
   [...document.querySelectorAll('[data-layer]')].map((g) => g.getAttribute('data-layer'));
-const textsIn = (document: Document, name: string) =>
-  [...(layer(document, name)?.querySelectorAll('text') ?? [])].map((t) => t.textContent);
+const textElementsIn = (document: Document, name: string) => [
+  ...(layer(document, name)?.querySelectorAll('text') ?? []),
+];
+
+/** Runs `read` with the map on a page, where its stylesheet applies. */
+function onPage<T>(map: Document, read: (svg: Element) => T): T {
+  const style = document.createElement('style');
+  // jsdom ignores a <style> within an SVG.
+  style.textContent = map.querySelector('style')?.textContent ?? '';
+  const svg = document.importNode(map.documentElement, true);
+  document.body.append(style, svg);
+  try {
+    return read(svg);
+  } finally {
+    style.remove();
+    svg.remove();
+  }
+}
+
+/** The texts of a layer that the stylesheet does not hide. */
+const textsIn = (map: Document, name: string) =>
+  onPage(map, (svg) => {
+    const isShown = (element: Element | null): boolean =>
+      !element || (getComputedStyle(element).display !== 'none' && isShown(element.parentElement));
+    return [...svg.querySelectorAll(`[data-layer=${name}] text`)]
+      .filter(isShown)
+      .map((text) => text.textContent);
+  });
+
+const labelNamed = (map: Document, name: string) =>
+  textElementsIn(map, 'labels').find((text) => text.textContent === name);
+/** The group that CSS styles. */
+const styledAs = (map: Document, name: string) => labelNamed(map, name)?.closest('.label');
+
+/** Origin and unit of the coordinates within an anchored group. */
+function anchorOf(element: Element | null | undefined) {
+  const transform = element?.closest('[transform^=translate]')?.getAttribute('transform') ?? '';
+  const numbers = (name: string) =>
+    transform
+      .match(new RegExp(`${name}\\(([^)]*)\\)`))?.[1]
+      .split(' ')
+      .map(Number) ?? [];
+  const [x = Number.NaN, y = Number.NaN] = numbers('translate');
+  const [unit = Number.NaN] = numbers('scale');
+  return { origin: { x, y }, unit };
+}
+
+/** Where a name stands on the map, by its anchor and the rule for its default position. */
+function positionOf(map: Document, name: string): Point {
+  const { origin, unit } = anchorOf(labelNamed(map, name));
+  const offsetClass = [...(styledAs(map, name)?.classList ?? [])].find((c) => c.startsWith('at_'));
+  const rule = map
+    .querySelector('style')
+    ?.textContent?.split(`.label.${offsetClass}{transform:translate(`)[1];
+  const [dx = 0, dy = 0] = rule?.split(')')[0].split(',').map(Number.parseFloat) ?? [];
+  return { x: origin.x + dx * unit, y: origin.y + dy * unit };
+}
 
 /** A square view of the given radius around a hex. */
 function viewAround(label: string, radius: number): WorldRect {
@@ -117,12 +172,11 @@ describe('renderSvg', () => {
   });
 
   it('letters rivers clear of cities and their names', () => {
-    const labels = layer(render(), 'labels')?.querySelectorAll('text') ?? [];
+    const map = render();
     const anchors = new Map(
-      [...labels].map((label) => [
-        label.textContent,
-        { x: Number(label.getAttribute('x')), y: Number(label.getAttribute('y')) },
-      ])
+      textElementsIn(map, 'labels')
+        .map(({ textContent }) => textContent ?? '')
+        .map((name) => [name, positionOf(map, name)])
     );
     const rivers = ['Oka', 'Dnieper', 'Moskva'];
     for (const river of rivers) {
@@ -139,7 +193,8 @@ describe('renderSvg', () => {
     const graph = graphOf(['at: "0202 0404", terrain: german_setup', 'at: "0202", terrain: city']);
     const badges = layer(render(graph, 'classic', { detail: 'tactical' }), 'badges')?.children;
     const centerOf = (badge?: Element) => {
-      const numbers = (badge?.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
+      const path = badge?.querySelector('path');
+      const numbers = (path?.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
       const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
       return {
         x: mean(numbers.filter((_, i) => i % 2 === 0)),
@@ -199,17 +254,16 @@ describe('renderSvg', () => {
         'at: "0202 - 0402 - 0404 - 0204 fill 0402[Pripet Marshes]", terrain: water',
       ]);
       const document = render(graph, 'classic', { detail: 'tactical' });
-      const [name] = [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])];
-      expect(name.textContent).toBe('Pripet Marshes');
-      expect(Number(name.getAttribute('x'))).toBeCloseTo(centerOf(graph, '0402').x);
+      expect(textsIn(document, 'labels')).toEqual(['Pripet Marshes']);
+      const { x } = positionOf(document, 'Pripet Marshes');
+      expect(x).toBeCloseTo(centerOf(graph, '0402').x);
     });
 
     it('letters each labeled atom of a label-only feature on the map', () => {
       const graph = graphOf(['at: "0202[Kiev] 0404[Minsk] 0303"']);
       const document = render(graph, 'classic', { detail: 'tactical' });
-      const names = [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])];
-      expect(names.map((t) => t.textContent)).toEqual(['Kiev', 'Minsk']);
-      expect(Number(names[1].getAttribute('x'))).toBeCloseTo(centerOf(graph, '0404').x);
+      expect(textsIn(document, 'labels')).toEqual(['Kiev', 'Minsk']);
+      expect(positionOf(document, 'Minsk').x).toBeCloseTo(centerOf(graph, '0404').x);
     });
   });
 
@@ -688,15 +742,10 @@ features:
         expect(countIn(auto(style, 19), '[data-part=sleepers]')).toBe(0);
       });
 
-      it('holds back scatter and minor labels until their breakpoints', () => {
-        const style = withBreakpoints({ scatter: 60, minorLabels: 30 }, 'watercolor');
+      it('holds back scatter until its breakpoint', () => {
+        const style = withBreakpoints({ scatter: 60 }, 'watercolor');
         expect(layerNames(auto(style, 40))).not.toContain('scatter');
         expect(layerNames(auto(style, 60))).toContain('scatter');
-        const labels = textsIn(auto(style, 24), 'labels');
-        expect(labels).toEqual(expect.arrayContaining(['Moscow', 'Tula']));
-        expect(labels).not.toContain('Orel');
-        expect(labels).not.toContain('Oka');
-        expect(textsIn(auto(style, 30), 'labels')).toEqual(expect.arrayContaining(['Orel', 'Oka']));
       });
 
       it('scatters thinly below tactical detail and fully from it', () => {
@@ -775,20 +824,17 @@ features:
 
   describe('region labels', () => {
     const lake = 'at: "0202 - 0402 - 0404 - 0204 fill", terrain: water, label: "Lake"';
-    const labelNamed = (document: Document, text: string) =>
-      [...(layer(document, 'labels')?.querySelectorAll('text') ?? [])].find(
-        (t) => t.textContent === text
-      );
-
     it('letters a named lake in italic water blue at its deepest hex', () => {
       const graph = graphOf([lake]);
-      const label = labelNamed(render(graph, 'classic', { detail: 'operational' }), 'Lake');
+      const document = render(graph, 'classic', { detail: 'operational' });
+      const label = styledAs(document, 'Lake');
       const anchor = graph.regions.find((r) => r.terrain === 'water')?.labelAnchor;
       expect(label?.getAttribute('fill')).toBe(STYLE_PACKS.classic.typography.waterLabelColor);
       expect(label?.getAttribute('font-style')).toBe('italic');
-      expect(Number(label?.getAttribute('x'))).toBeCloseTo(anchor?.x ?? Number.NaN, 1);
-      expect(Number(label?.getAttribute('y'))).toBeGreaterThan((anchor?.y ?? 0) - SIZE * 0.3);
-      expect(Number(label?.getAttribute('y'))).toBeLessThan((anchor?.y ?? 0) + SIZE * 0.3);
+      const { x, y } = positionOf(document, 'Lake');
+      expect(x).toBeCloseTo(anchor?.x ?? Number.NaN, 1);
+      expect(y).toBeGreaterThan((anchor?.y ?? 0) - SIZE * 0.3);
+      expect(y).toBeLessThan((anchor?.y ?? 0) + SIZE * 0.3);
     });
 
     it('letters named marshes, mountains and forests in the ink of the map', () => {
@@ -799,7 +845,7 @@ features:
       ]);
       const document = render(graph, 'classic', { detail: 'operational' });
       for (const name of ['Fen', 'Alps', 'Wood']) {
-        const label = labelNamed(document, name);
+        const label = styledAs(document, name);
         expect(label?.getAttribute('fill')).toBe(STYLE_PACKS.classic.typography.labelColor);
         expect(label?.getAttribute('font-style')).toBe('italic');
       }
@@ -834,19 +880,18 @@ features:
         const d = curveOf(document, textPath)?.getAttribute('d') ?? '';
         const [startX] = d.match(/-?[\d.]+/g)?.map(Number) ?? [];
         const xs = graph.mapLabels[0].path?.map((p) => p.x) ?? [];
-        expect(startX).toBeCloseTo(Math.min(...xs), 1);
+        const { origin, unit } = anchorOf(textPath);
+        expect(origin.x + startX * unit).toBeCloseTo(Math.min(...xs), 1);
       }
     });
 
     it('centers the text of a single hex or area on it', () => {
       const graph = graphOf(['at: "0404", label: "Pripet Marshes"']);
       const center = graph.hexes.find((hex) => hex.label === '0404')?.center;
-      const label = layer(
-        render(graph, 'classic', { detail: 'overview' }),
-        'labels'
-      )?.querySelector('text');
-      expect(label?.textContent).toBe('Pripet Marshes');
-      expect(Number(label?.getAttribute('x'))).toBeCloseTo(center?.x ?? Number.NaN, 1);
+      const document = render(graph, 'classic', { detail: 'overview' });
+      expect(textsIn(document, 'labels')).toEqual(['Pripet Marshes']);
+      const { x } = positionOf(document, 'Pripet Marshes');
+      expect(x).toBeCloseTo(center?.x ?? Number.NaN, 1);
     });
 
     it('leaves out labels outside the view', () => {
@@ -859,6 +904,87 @@ features:
         maxY: corner.y + 1,
       };
       expect(textsIn(render(graph, 'classic', { viewRect }), 'labels')).toEqual([]);
+    });
+  });
+
+  describe('what CSS can reach', () => {
+    const graph = graphOf([
+      'at: "0202", terrain: city, label: "Tula", id: tula, tags: "victory rail"',
+      'at: "0404", terrain: big_town, label: "Orel"',
+      'at: "0303", terrain: german_setup, id: start',
+      'at: "0101/N 0101/NE", terrain: river, label: "Oka", id: oka, tags: wide',
+      'at: "0101 - 0501 - 0503 - 0103 fill", terrain: water, label: "Lake", id: lake',
+      'at: "0505[Gap]", terrain: fortification',
+      'at: "0105", label: "MAP", id: map-title',
+      'at: "0105 - 0505", label: "GERMANY"',
+      'at: "0303.NE", terrain: bridge, label: "Remagen"',
+    ]);
+    const map = render(graph, 'classic', { detail: 'tactical' });
+    const classesOf = (element: Element | null | undefined) =>
+      [...(element?.classList ?? [])].filter((name) => !name.startsWith('at_')).sort();
+
+    it.each([
+      ['Tula', 'hex-0202 id-tula label rank-1 tag-rail tag-victory terrain-city'],
+      ['Orel', 'hex-0404 label rank-2 terrain-big_town'],
+      ['Oka', 'id-oka label rank-2 tag-wide terrain-river'],
+      ['Gap', 'hex-0505 label rank-3 terrain-fortification'],
+      ['MAP', 'hex-0105 id-map-title label rank-1 terrain-none'],
+      ['GERMANY', 'curved label rank-1 terrain-none'],
+      ['Remagen', 'label rank-2 terrain-bridge'],
+    ])('classes the name %s', (name, classes) => {
+      expect(classesOf(styledAs(map, name)).join(' ')).toBe(classes);
+    });
+
+    it('ranks a landscape by its size', () => {
+      expect(classesOf(styledAs(map, 'Lake'))).toContain('rank-1');
+      const pond = render(graphOf(['at: "0202", terrain: water, label: "Pond"']));
+      expect(classesOf(styledAs(pond, 'Pond'))).toContain('rank-2');
+    });
+
+    it('classes symbols and badges', () => {
+      const symbols = [...map.querySelectorAll('.symbol')].map((s) => classesOf(s).join(' '));
+      expect(symbols).toEqual([
+        'hex-0202 id-tula symbol tag-rail tag-victory terrain-city',
+        'hex-0404 symbol terrain-big_town',
+        'symbol terrain-bridge',
+        'hex-0303 id-start symbol terrain-german_setup',
+      ]);
+    });
+
+    it('leaves the transform, and the text, to CSS', () => {
+      expect(countIn(map, '.label[transform], .symbol[transform]')).toBe(0);
+      for (const text of textElementsIn(map, 'labels')) {
+        expect(text.getAttributeNames()).toEqual([]);
+      }
+    });
+
+    it('measures in hundredths of a hex, whichever way the hexes point', () => {
+      for (const orientation of ['flat-down', 'pointy-right'] as const) {
+        const features = ['at: "0202", terrain: city, label: "Tula"'];
+        const { unit } = anchorOf(labelNamed(render(graphOf(features, orientation)), 'Tula'));
+        expect(unit).toBeCloseTo((Math.sqrt(3) * SIZE) / 100, 5);
+      }
+    });
+
+    it('keeps the size of names to what the pack says', () => {
+      const size = Number(styledAs(map, 'Orel')?.getAttribute('font-size'));
+      const { unit } = anchorOf(labelNamed(map, 'Orel'));
+      expect(size * unit).toBeCloseTo(0.26 * SIZE, 2);
+    });
+
+    it.each(['overview', 'operational', 'tactical'] as const)('marks the map as %s', (detail) => {
+      const classes = render(graph, 'classic', { detail }).documentElement.classList;
+      expect([...classes]).toEqual([`zoom-${detail}`]);
+    });
+
+    it('enlarges curved names on an overview without their curve', () => {
+      const overview = render(graph, 'classic', { detail: 'overview' });
+      const sizeIn = (document: Document) =>
+        Number(styledAs(document, 'GERMANY')?.getAttribute('font-size'));
+      expect(sizeIn(overview)).toBeCloseTo(2 * sizeIn(map), 1);
+      const css = overview.querySelector('style')?.textContent;
+      expect(css).toContain('.zoom-overview .label{scale:2}');
+      expect(css).toContain('.zoom-overview .label.curved{scale:none}');
     });
   });
 

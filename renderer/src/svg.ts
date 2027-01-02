@@ -23,6 +23,11 @@ export function formatNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+/** Formats a factor, such as a scale, without the rounding that suits positions. */
+export function formatFactor(value: number): string {
+  return String(Number(value.toPrecision(7)));
+}
+
 function formatPosition({ x, y }: Point): string {
   return `${formatNumber(x)} ${formatNumber(y)}`;
 }
