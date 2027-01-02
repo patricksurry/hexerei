@@ -606,7 +606,7 @@ export class HexPath {
       const hex = hexes.find((part) => this.isOnMap(part)) ?? hexes[0];
       for (let corner = 0; corner < 6; corner++) {
         if (Hex.getCanonicalVertexId(hex, corner, top) === id) {
-          return `${this.idToAtom(Hex.hexId(hex), 'hex')}.${corner}`;
+          return `${this.idToAtom(Hex.hexId(hex), 'hex')}.${Hex.cornerName(corner, top).toUpperCase()}`;
         }
       }
     }
@@ -858,24 +858,27 @@ export class HexPath {
     const [mark, name] = [suffix.slice(0, 1), suffix.slice(1)];
     if (!mark) return { id: hexId, type: 'hex', hex };
     if (!name) return null;
-    if (mark === '.') return { id: this.resolveVertex(hexId, name), type: 'vertex', hex };
-    const direction = mark === '@' ? parseInt(name, 10).toString() : name;
-    return { id: this.resolveEdge(hexId, direction), type: 'edge', hex };
+    const { type, index } = this.parseSuffix(mark, name);
+    const id =
+      type === 'edge'
+        ? Hex.getCanonicalBoundaryId(hex, Hex.hexNeighbor(hex, index), index)
+        : Hex.getCanonicalVertexId(hex, index, Hex.orientationTop(this.options.orientation));
+    return { id, type, hex };
   }
 
-  private resolveEdge(hexId: string, dirOrHour: string): string {
-    const cube = Hex.hexFromId(hexId);
-    const dirIndex = this.parseDirection(dirOrHour);
-    const neighbor = Hex.hexNeighbor(cube, dirIndex);
-    return Hex.getCanonicalBoundaryId(cube, neighbor, dirIndex);
-  }
-
-  private resolveVertex(hexId: string, dirOrHour: string): string {
-    const cube = Hex.hexFromId(hexId);
-    // A digit is the number of the corner, as idToAtom writes it; hours follow an `@`.
-    const isCorner = /^[0-5]$/.test(dirOrHour);
-    const dirIndex = isCorner ? Number(dirOrHour) : this.parseDirection(dirOrHour);
-    return Hex.getCanonicalVertexId(cube, dirIndex, Hex.orientationTop(this.options.orientation));
+  /** Which side (`/N`) or corner (`.NE`) of its hex a suffix names; an hour (`@12`) can be either. */
+  private parseSuffix(mark: string, name: string): { type: 'edge' | 'vertex'; index: number } {
+    const top = Hex.orientationTop(this.options.orientation);
+    if (mark === '/') return { type: 'edge', index: this.parseDirection(name) };
+    if (mark === '@') {
+      if (!/^([1-9]|1[0-2])$/.test(name))
+        throw new Error(`Unrecognized direction: no hour '${name}'`);
+      return Hex.atHour(Number(name), top);
+    }
+    // Corners may also be numbered, as in the IDs that the mesh makes.
+    const index = /^[0-5]$/.test(name) ? Number(name) : Hex.cornerIndex(name, top);
+    if (index < 0) throw this.directionError(name, 'corner');
+    return { type: 'vertex', index };
   }
 
   private getCubeFromId(id: string): Hex.Cube {
@@ -958,72 +961,15 @@ export class HexPath {
     return inside;
   }
 
-  private parseDirection(dir: string): number {
-    // DIRECTIONS index → vector → flat-top name → pointy-top name
-    //   0: (1,-1, 0)  NE   E
-    //   1: (1, 0,-1)  SE   NE
-    //   2: (0, 1,-1)  S    NW
-    //   3: (-1,1, 0)  SW   W
-    //   4: (-1,0, 1)  NW   SW
-    //   5: (0,-1, 1)  N    SE
+  private parseDirection(name: string): number {
     const top = Hex.orientationTop(this.options.orientation);
-    const d = dir.toLowerCase();
-
-    // Compass → DIRECTIONS index, orientation-dependent
-    const flatMapping: Record<string, number> = {
-      ne: 0,
-      se: 1,
-      s: 2,
-      sw: 3,
-      nw: 4,
-      n: 5,
-    };
-    const pointyMapping: Record<string, number> = {
-      ne: 0,
-      e: 1,
-      se: 2,
-      sw: 3,
-      w: 4,
-      nw: 5,
-    };
-
-    // Validate orientation-specific cardinals
-    if ((d === 'e' || d === 'w') && top === 'flat') {
-      throw new Error(`Invalid direction: ${d} is not valid for flat-top grids`);
-    }
-    if ((d === 'n' || d === 's') && top === 'pointy') {
-      throw new Error(`Invalid direction: ${d} is not valid for pointy-top grids`);
-    }
-
-    const mapping = top === 'flat' ? flatMapping : pointyMapping;
-    const val = mapping[d];
-    if (val !== undefined) return val;
-
-    // Clock hours → DIRECTIONS index
-    // Flat-top: edges at even hours (CW from 12=N)
-    // Pointy-top: edges at odd hours (CW from 1=NE)
-    const clockMappingFlat: Record<string, number> = {
-      '12': 5,
-      '2': 0,
-      '4': 1,
-      '6': 2,
-      '8': 3,
-      '10': 4,
-    };
-    const clockMappingPointy: Record<string, number> = {
-      '1': 0,
-      '3': 1,
-      '5': 2,
-      '7': 3,
-      '9': 4,
-      '11': 5,
-    };
-
-    if (top === 'flat' && clockMappingFlat[d] !== undefined) return clockMappingFlat[d];
-    if (top === 'pointy' && clockMappingPointy[d] !== undefined) return clockMappingPointy[d];
-
-    const numeric = parseInt(dir, 10);
-    if (!Number.isNaN(numeric)) return ((numeric % 6) + 6) % 6;
-    throw new Error(`Unrecognized direction: '${dir}'`);
+    const index = Hex.directionIndex(name, top);
+    if (index < 0) throw this.directionError(name, 'side');
+    return index;
+  }
+  private directionError(name: string, kind: 'side' | 'corner'): Error {
+    if (!/^(n|s|[ns]?[ew])$/i.test(name)) return new Error(`Unrecognized direction: '${name}'`);
+    const top = Hex.orientationTop(this.options.orientation);
+    return new Error(`Invalid direction: a ${top}-top hex has no ${kind} ${name.toUpperCase()}`);
   }
 }

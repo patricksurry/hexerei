@@ -31,6 +31,36 @@ export const DIRECTION_NAMES = {
   pointy: ['ne', 'e', 'se', 'sw', 'w', 'nw'],
 };
 
+/** Names of the corners, by the index that `getCanonicalVertexId` takes. */
+const CORNER_NAMES = {
+  flat: ['e', 'se', 'sw', 'w', 'nw', 'ne'],
+  pointy: ['se', 's', 'sw', 'nw', 'n', 'ne'],
+};
+
+/** The clock hours at which direction 0 and corner 0 lie; the others follow every two hours. */
+const FIRST_HOURS = {
+  flat: { edge: 2, vertex: 3 },
+  pointy: { edge: 1, vertex: 4 },
+};
+
+export function cornerIndex(name: string, top: HexOrientation): number {
+  return CORNER_NAMES[top].indexOf(name.toLowerCase());
+}
+
+export function cornerName(corner: number, top: HexOrientation): string {
+  return CORNER_NAMES[top][corner];
+}
+
+/** The side or corner at a clock hour: each hour from 1 to 12 has one or the other. */
+export function atHour(
+  hour: number,
+  top: HexOrientation
+): { type: 'edge' | 'vertex'; index: number } {
+  const first = FIRST_HOURS[top];
+  const type = (hour - first.edge) % 2 === 0 ? 'edge' : 'vertex';
+  return { type, index: ((hour - first[type]) / 2 + 6) % 6 };
+}
+
 export function directionIndex(name: string, top: 'flat' | 'pointy'): number {
   return DIRECTION_NAMES[top].indexOf(name.toLowerCase());
 }

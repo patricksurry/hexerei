@@ -161,7 +161,7 @@ describe('atomAtPoint', () => {
     expect(atomAtPoint(model, graph, northSide, 'hex')?.geometry).toBe('hex');
     const vertex = atomAtPoint(model, graph, nearCenter, 'vertex');
     expect(vertex?.geometry).toBe('vertex');
-    expect(vertex && hexPath.idToAtom(vertex.id, 'vertex')).toMatch(/^030[23]\.\d$/);
+    expect(vertex && hexPath.idToAtom(vertex.id, 'vertex')).toMatch(/^030[23]\.[NESW]{1,2}$/);
   });
 
   it('finds the hexsides along the edge of the map', () => {

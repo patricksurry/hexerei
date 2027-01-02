@@ -32,7 +32,7 @@ describe('HexPath RFC Compliance', () => {
     });
 
     it('should infer VERTEX from dot notation', () => {
-      const result = hexPath.resolve('0101.N');
+      const result = hexPath.resolve('0101.NE');
       expect(result.type).toBe('vertex');
       expect(result.items[0]).toContain('^');
     });
@@ -40,7 +40,7 @@ describe('HexPath RFC Compliance', () => {
     it('should throw error on mixed types', () => {
       // Note: '0101 - 0101/N' is valid — see 'edge-terminated hex paths'.
       expect(() => hexPath.resolve('0101 0101/N')).toThrow(/Inconsistent geometry type/);
-      expect(() => hexPath.resolve('0101 - 0101.N')).toThrow(/Inconsistent geometry type/);
+      expect(() => hexPath.resolve('0101 - 0101.NE')).toThrow(/Inconsistent geometry type/);
     });
   });
 
@@ -880,7 +880,7 @@ describe('HexPath RFC Compliance', () => {
       const cube = Hex.offsetToCube(1, 1, 'flat-down');
       const vertexId = Hex.getCanonicalVertexId(cube, 0, 'flat');
       const atom = hexPath.idToAtom(vertexId, 'vertex');
-      expect(atom).toMatch(/^\d{4}\.\d$/);
+      expect(atom).toBe('0101.E');
     });
 
     it('round-trips hex through resolve and idToAtom', () => {
@@ -897,24 +897,69 @@ describe('HexPath RFC Compliance', () => {
       expect(atom).toBe('0101/SE');
     });
 
-    it.each(Hex.ORIENTATIONS)('reads back each corner it writes on a %s map', (orientation) => {
+    it('round-trips vertex through resolve and idToAtom', () => {
+      const result = hexPath.resolve('0101.E');
+      expect(result.items).toHaveLength(1);
+      const atom = hexPath.idToAtom(result.items[0], 'vertex');
+      expect(atom).toBe('0101.E');
+    });
+  });
+
+  describe('compass and clock directions', () => {
+    const Sides = {
+      flat: { N: 12, NE: 2, SE: 4, S: 6, SW: 8, NW: 10 },
+      pointy: { NE: 1, E: 3, SE: 5, SW: 7, W: 9, NW: 11 },
+    };
+    const Corners = {
+      flat: { NE: 1, E: 3, SE: 5, SW: 7, W: 9, NW: 11 },
+      pointy: { N: 12, NE: 2, SE: 4, S: 6, SW: 8, NW: 10 },
+    };
+
+    describe.each(Hex.ORIENTATIONS)('on a %s map', (orientation) => {
+      const top = Hex.orientationTop(orientation);
       const grid = Hex.createRectangularGrid(5, 5, orientation, 0, 0);
       const options = { orientation, firstCol: 0, firstRow: 0 };
       const path = new HexPath(new HexMesh(grid, { layout: { orientation } }), options);
-      const top = Hex.orientationTop(orientation);
-      for (const hex of grid) {
-        for (let corner = 0; corner < 6; corner++) {
-          const id = Hex.getCanonicalVertexId(hex, corner, top);
-          expect(path.resolve(path.idToAtom(id, 'vertex')).items).toEqual([id]);
-        }
-      }
-    });
+      const hex = path.resolve('0202').items[0];
+      /** The clock hour at which a side or corner lies, seen from the center of the hex. */
+      const hourOf = (id: string) => {
+        const points = id.split(/[|^]/).map((part) => Hex.hexToPixel(Hex.hexFromId(part), 1, top));
+        const center = Hex.hexToPixel(Hex.hexFromId(hex), 1, top);
+        const mean = (axis: 'x' | 'y') =>
+          points.reduce((sum, point) => sum + point[axis], 0) / points.length - center[axis];
+        const turn = Math.atan2(mean('x'), -mean('y')) / (2 * Math.PI);
+        return Math.round(turn * 12 + 12) % 12 || 12;
+      };
 
-    it('round-trips vertex through resolve and idToAtom', () => {
-      const result = hexPath.resolve('0101.0');
-      expect(result.items).toHaveLength(1);
-      const atom = hexPath.idToAtom(result.items[0], 'vertex');
-      expect(atom).toBe('0101.0');
+      it.each(Object.entries(Sides[top]))('finds side %s at %i o’clock', (name, hour) => {
+        const { type, items } = path.resolve(`0202/${name}`);
+        expect([type, hourOf(items[0])]).toEqual(['edge', hour]);
+        expect(path.resolve(`0202@${hour}`)).toEqual(path.resolve(`0202/${name}`));
+      });
+
+      it.each(Object.entries(Corners[top]))('finds corner %s at %i o’clock', (name, hour) => {
+        const { type, items } = path.resolve(`0202.${name}`);
+        expect([type, hourOf(items[0])]).toEqual(['vertex', hour]);
+        expect(path.resolve(`0202@${hour}`)).toEqual(path.resolve(`0202.${name}`));
+      });
+
+      it('writes corners by name, and reads back each one', () => {
+        for (const cell of grid) {
+          for (let corner = 0; corner < 6; corner++) {
+            const id = Hex.getCanonicalVertexId(cell, corner, top);
+            const atom = path.idToAtom(id, 'vertex');
+            expect(atom).toMatch(/^\d{4}\.[NESW]{1,2}$/);
+            expect(path.resolve(atom).items).toEqual([id]);
+          }
+        }
+      });
+
+      it('refuses directions that the hex does not have', () => {
+        const [side, corner] = top === 'flat' ? ['E', 'N'] : ['N', 'E'];
+        for (const atom of [`0202/${side}`, `0202.${corner}`, '0202@0', '0202@13', '0202@x']) {
+          expect(() => path.resolve(atom)).toThrow(/direction/i);
+        }
+      });
     });
   });
 
@@ -963,9 +1008,9 @@ describe('HexPath RFC Compliance', () => {
     });
 
     it('serializes vertex atoms', () => {
-      const result = hexPath.resolve('0101.0');
+      const result = hexPath.resolve('0101.E');
       const output = hexPath.serialize(result.segments!, result.type);
-      expect(output).toBe('0101.0');
+      expect(output).toBe('0101.E');
     });
 
     it('returns empty string for empty segments', () => {
@@ -1234,7 +1279,7 @@ describe('HexPath RFC Compliance', () => {
         expect(reserialize('0101[A] - 0103')).toBe('0101[A] - 0102 - 0103');
         // Edges are written from their canonical side.
         expect(reserialize('2405/S[Oka]')).toBe('2406/N[Oka]');
-        expect(reserialize('0101.0[Bridge]')).toBe('0101.0[Bridge]');
+        expect(reserialize('0101.E[Bridge]')).toBe('0101.E[Bridge]');
       });
 
       it('writes the label of a terminal edge', () => {
@@ -1323,8 +1368,8 @@ describe('HexPath RFC Compliance', () => {
       ['0000/NW', 'edge'],
       ['0000/SW', 'edge'],
       ['0300/N', 'edge'],
-      ['0000.3', 'vertex'],
-      ['0000.4', 'vertex'],
+      ['0000.W', 'vertex'],
+      ['0000.NW', 'vertex'],
     ] as const)('names %s on the border from the hex on the map', (atom, type) => {
       const path = new HexPath(mesh, { firstCol: 0, firstRow: 0 });
       expect(path.idToAtom(path.resolve(atom).items[0], type)).toBe(atom);

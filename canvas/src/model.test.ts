@@ -78,7 +78,7 @@ features:
     terrain: clear
   - at: "0201/N 0201/NE"
     terrain: river
-  - at: "0202.N"
+  - at: "0202.NE"
     terrain: bridge
 `;
 
@@ -105,7 +105,7 @@ features:
     terrain: clear
   - at: "0201/N 0201/NE"
     terrain: river
-  - at: "0202.N"
+  - at: "0202.NE"
     terrain: bridge
   - at: "0101 - 0201"
     terrain: road

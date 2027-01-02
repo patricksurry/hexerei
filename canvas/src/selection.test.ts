@@ -38,7 +38,7 @@ describe('Selection Helpers', () => {
     expect(result).toBe('0101/N');
   });
 
-  it('vertexIdToHexPath returns label.index for a vertex', () => {
+  it('vertexIdToHexPath returns label.CORNER for a vertex', () => {
     // 0101, 0201, 0102 meet at a vertex (vertex index 1 for 0101)
     const h1 = Hex.offsetToCube(1, 1, 'flat-down');
     const _h2 = Hex.offsetToCube(2, 1, 'flat-down');
@@ -48,7 +48,7 @@ describe('Selection Helpers', () => {
     // Corner 1 is shared between h1, h2, and h3 (if they are in a triangle)
     const vid = Hex.getCanonicalVertexId(h1, 1);
     const result = vertexIdToHexPath(vid, model);
-    expect(result).toBe('0101.1');
+    expect(result).toBe('0101.SE');
   });
 
   describe('Feature hit detection', () => {

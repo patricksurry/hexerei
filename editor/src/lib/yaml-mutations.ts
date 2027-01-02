@@ -52,7 +52,7 @@ export function applyEdit(source: string, { from, to, insert }: TextEdit): strin
   return source.slice(0, from) + insert + source.slice(to);
 }
 
-/** The `at:` text of one atom, e.g. "0404", "0303/N" or "0303.2". */
+/** The `at:` text of one atom, e.g. "0404", "0303/N" or "0303.NE". */
 export function atomText(hexPath: HexPath, atom: MapAtom): string {
   return hexPath.serialize([[atom.id]], atom.geometry);
 }
