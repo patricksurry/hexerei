@@ -72,6 +72,8 @@ A small bar at the bottom of the map, beside the zoom buttons:
 
 ## Input for the label design
 
+Designed in [label-css-design.md](../../renderer/docs/label-css-design.md).
+
 Decided: real CSS, in units of 1/100 of a hex's flat-to-flat width, measured from the hex center. Style
 packs carry a stylesheet, and `extensions.hexerei.style.css` adds to it. Selectors are a feature's `id`,
 its tags, its terrain and `.hex-1804`.
