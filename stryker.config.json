@@ -6,8 +6,9 @@
   "coverageAnalysis": "perTest",
   "mutate": ["core/src/**/*.ts", "!core/src/**/*.test.ts"],
   "checkers": ["typescript"],
-  "tsconfigFile": "tsconfig.base.json",
+  "tsconfigFile": "core/tsconfig.json",
   "vitest": {
-    "configFile": "core/vitest.config.mts"
+    "configFile": "core/vitest.config.mts",
+    "dir": "core"
   }
 }

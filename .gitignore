@@ -65,3 +65,5 @@ maps/images/
 .worktrees/
 .superpowers/
 report/
+reports/
+.stryker-tmp/

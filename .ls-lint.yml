@@ -1,16 +1,23 @@
-ls-lint:
-  ignore:
-    - .git
-    - node_modules
-    - dist
-    - build
-    - .serena
-    - .claude
-    - .worktrees
-
-  src:
+ls:
+  '{core,canvas,renderer,editor}':
+    .dir: kebab-case
+  '{core,canvas,renderer,editor}/**':
+    .dir: kebab-case
     .ts: kebab-case
+    .*.ts: kebab-case
     .tsx: kebab-case
+    .*.tsx: kebab-case
     .css: kebab-case
     .json: kebab-case
-    .md: kebab-case
+    .*.json: kebab-case
+    .md: kebab-case | SCREAMING_SNAKE_CASE
+
+ignore:
+  - .git
+  - .claude
+  - .serena
+  - .superpowers
+  - .worktrees
+  - '**/node_modules'
+  - '**/dist'
+  - '**/coverage'
