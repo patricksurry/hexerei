@@ -334,8 +334,9 @@ button.is-active {
   max-width: none;
 }
 
-.map-svg svg {
-  display: block;
+/* Keeps the SVG in its shadow root from standing on a line of text. */
+.map-svg {
+  display: grid;
 }
 
 .overlay {

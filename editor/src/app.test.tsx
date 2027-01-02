@@ -22,8 +22,10 @@ function editorView(): EditorView {
 
 const stage = () => screen.getByTestId('map-stage');
 const statusBar = () => screen.getByRole('status', { name: 'Map status' });
-const svgTitle = () =>
-  screen.queryByTestId('map-stage')?.querySelector('.map-svg svg > title')?.textContent;
+/** The map is drawn in a shadow root, apart from the page. */
+const mapRoot = () =>
+  screen.queryByTestId('map-stage')?.querySelector('.map-svg')?.shadowRoot ?? undefined;
+const svgTitle = () => mapRoot()?.querySelector('svg > title')?.textContent;
 const select = (name: string) => screen.getByRole('combobox', { name }) as HTMLSelectElement;
 
 const bfmGraph = buildRenderGraph(MapModel.load(SAMPLE_MAPS[0].yaml));
@@ -36,7 +38,7 @@ function centerOf(label: string) {
 
 /** Where a world point appears on the freshly fitted stage. */
 function worldOnStage(p: { x: number; y: number }) {
-  const sheet = parseViewBox(stage().querySelector('.map-svg')?.innerHTML ?? '');
+  const sheet = parseViewBox(mapRoot()?.innerHTML ?? '');
   if (!sheet) throw new Error('no map');
   const view = fitView(sheet, STAGE);
   return {
@@ -134,7 +136,7 @@ function slide(name: string, ...values: string[]) {
   act(() => void slider.dispatchEvent(new Event('change', { bubbles: true })));
 }
 
-const mapMarkup = () => stage().querySelector('.map-svg')?.innerHTML;
+const mapMarkup = () => mapRoot()?.innerHTML;
 const BFM = SAMPLE_MAPS[0].yaml;
 const CALIBRATED = `${BFM}extensions:
   hexerei:
@@ -195,16 +197,16 @@ describe('App', () => {
     await openApp();
     openMenu('View');
     fireEvent.change(select('Style'), { target: { value: 'xray' } });
-    expect(stage().querySelector('[data-plugin="audit"]')).not.toBeNull();
+    expect(mapRoot()?.querySelector('[data-plugin="audit"]')).toBeInstanceOf(Element);
     expect(select('Grid').value).toBe('full');
   });
 
   it('re-renders when a knob changes', async () => {
     await openApp();
     openMenu('View');
-    const before = stage().querySelector('.map-svg')?.innerHTML;
+    const before = mapRoot()?.innerHTML;
     fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '4242' } });
-    expect(stage().querySelector('.map-svg')?.innerHTML).not.toBe(before);
+    expect(mapRoot()?.innerHTML).not.toBe(before);
     slide('Region noise', '0');
     fireEvent.change(select('Grid'), { target: { value: 'none' } });
     fireEvent.change(select('Detail'), { target: { value: 'tactical' } });
@@ -523,7 +525,7 @@ features:
   describe('toolbar', () => {
     const opacity = () => screen.queryByRole('slider', { name: 'Map opacity' });
     const mapOpacity = () => stage().querySelector<HTMLElement>('.map-svg')?.style.opacity;
-    const audit = () => stage().querySelector('[data-plugin="audit"]');
+    const audit = () => mapRoot()?.querySelector('[data-plugin="audit"]');
     const xray = () => screen.getByRole('button', { name: 'X-Ray' });
 
     async function openWithScan(store = createMemorySessionStore()) {
@@ -778,7 +780,7 @@ features:
       const panned = view();
       expect(panned).not.toBe(before);
       type(yamlText().replace('title: "Battle for Moscow"', 'title: "Renamed"'));
-      await waitFor(() => expect(mapSvg()).toHaveTextContent('Renamed'));
+      await waitFor(() => expect(svgTitle()).toBe('Renamed'));
       expect(calibration()).not.toBeNull();
       expect(view()).toBe(panned);
     });

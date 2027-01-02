@@ -31,6 +31,8 @@ const sheet = parseViewBox(svg) ?? { minX: 0, minY: 0, maxX: 1, maxY: 1 };
 const STAGE = { width: 800, height: 600 };
 const hex0303 = graph.hexes.find((h) => h.label === '0303');
 
+const mapRoot = (stage: Element) => stage.querySelector('.map-svg')?.shadowRoot;
+
 /** Where a world point appears on the freshly fitted stage. */
 function onStage(p: { x: number; y: number }) {
   const view = fitView(sheet, STAGE);
@@ -90,7 +92,7 @@ describe('MapStage', () => {
 
   it('shows the rendered map', () => {
     const { stage } = setup();
-    expect(stage.querySelector('.map-svg title')?.textContent).toBe('Stage Test');
+    expect(mapRoot(stage)?.querySelector('title')?.textContent).toBe('Stage Test');
   });
 
   it('fits the map to the stage', () => {
@@ -193,6 +195,15 @@ describe('MapStage', () => {
     expect(stage.querySelector('.feature-highlight path')).toBeNull();
   });
 
+  it('draws the map in a shadow root, so its CSS stays within it', () => {
+    const { stage } = setup({
+      svg: renderSvg(graph, 'classic', { css: '.toolbar { color: red }' }),
+    });
+    expect(mapRoot(stage)?.querySelector('style')?.textContent).toContain('.toolbar');
+    expect(document.querySelector('style')).toBeNull();
+    expect(document.querySelector('.map-svg')?.childElementCount).toBe(0);
+  });
+
   it('shows loud hex labels over the map, outside the rendered SVG', () => {
     const { stage, rerender, props } = setup();
     expect(stage.querySelector('.loud-labels')).toBeNull();
@@ -201,7 +212,7 @@ describe('MapStage', () => {
     expect(labels).toHaveLength(graph.hexes.length);
     expect(labels.map((text) => text.textContent)).toContain('0303');
     expect(stage.querySelectorAll('.loud-labels rect')).toHaveLength(graph.hexes.length);
-    expect(stage.querySelector('.map-svg .loud-labels')).toBeNull();
+    expect(mapRoot(stage)?.querySelector('.loud-labels')).toBeNull();
   });
 
   describe('with a reference scan', () => {
@@ -270,7 +281,7 @@ describe('MapStage', () => {
         expect(stage.querySelector('.calibration-marks circle')).toBeVisible();
         rerender(<MapStage {...props} calibrating={false} />);
         expect(svgHost()).toBeVisible();
-        expect(svgHost()?.querySelector('title')?.textContent).toBe('Stage Test');
+        expect(mapRoot(stage)?.querySelector('title')?.textContent).toBe('Stage Test');
       });
 
       it('looks at a corner of the scan until panned, then fits the map again', () => {

@@ -195,8 +195,12 @@ export function MapStage(props: MapStageProps) {
   useEffect(() => onScaleChange(view.scale), [view.scale, onScaleChange]);
 
   useEffect(() => {
+    const host = svgHost.current;
+    if (!host) return;
+    // In a shadow root, the map's stylesheet and the editor's do not reach each other.
+    const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
     // renderSvg escapes all text and attributes that come from the map.
-    if (svgHost.current) svgHost.current.innerHTML = svg;
+    root.innerHTML = svg;
   }, [svg]);
 
   const worldAt = (event: PointerEvent): Point => {
