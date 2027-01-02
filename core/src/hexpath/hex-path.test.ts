@@ -906,13 +906,41 @@ describe('HexPath RFC Compliance', () => {
   });
 
   describe('compass and clock directions', () => {
-    const Sides = {
-      flat: { N: 12, NE: 2, SE: 4, S: 6, SW: 8, NW: 10 },
-      pointy: { NE: 1, E: 3, SE: 5, SW: 7, W: 9, NW: 11 },
+    const sides: Record<Hex.HexOrientation, [string, number][]> = {
+      flat: [
+        ['N', 12],
+        ['NE', 2],
+        ['SE', 4],
+        ['S', 6],
+        ['SW', 8],
+        ['NW', 10],
+      ],
+      pointy: [
+        ['NE', 1],
+        ['E', 3],
+        ['SE', 5],
+        ['SW', 7],
+        ['W', 9],
+        ['NW', 11],
+      ],
     };
-    const Corners = {
-      flat: { NE: 1, E: 3, SE: 5, SW: 7, W: 9, NW: 11 },
-      pointy: { N: 12, NE: 2, SE: 4, S: 6, SW: 8, NW: 10 },
+    const corners: Record<Hex.HexOrientation, [string, number][]> = {
+      flat: [
+        ['NE', 1],
+        ['E', 3],
+        ['SE', 5],
+        ['SW', 7],
+        ['W', 9],
+        ['NW', 11],
+      ],
+      pointy: [
+        ['N', 12],
+        ['NE', 2],
+        ['SE', 4],
+        ['S', 6],
+        ['SW', 8],
+        ['NW', 10],
+      ],
     };
 
     describe.each(Hex.ORIENTATIONS)('on a %s map', (orientation) => {
@@ -931,13 +959,13 @@ describe('HexPath RFC Compliance', () => {
         return Math.round(turn * 12 + 12) % 12 || 12;
       };
 
-      it.each(Object.entries(Sides[top]))('finds side %s at %i o’clock', (name, hour) => {
+      it.each(sides[top])('finds side %s at %i o’clock', (name, hour) => {
         const { type, items } = path.resolve(`0202/${name}`);
         expect([type, hourOf(items[0])]).toEqual(['edge', hour]);
         expect(path.resolve(`0202@${hour}`)).toEqual(path.resolve(`0202/${name}`));
       });
 
-      it.each(Object.entries(Corners[top]))('finds corner %s at %i o’clock', (name, hour) => {
+      it.each(corners[top])('finds corner %s at %i o’clock', (name, hour) => {
         const { type, items } = path.resolve(`0202.${name}`);
         expect([type, hourOf(items[0])]).toEqual(['vertex', hour]);
         expect(path.resolve(`0202@${hour}`)).toEqual(path.resolve(`0202.${name}`));
