@@ -3,6 +3,7 @@ import { type GeometryType, Hex, type TerrainStyle } from '@hexmap/core';
 import { ownValue } from './own-value.js';
 import { boundsOf, signedArea } from './polygon.js';
 import type {
+  FeatureRef,
   Point,
   PointFeatureKind,
   RenderEdgeChain,
@@ -145,7 +146,31 @@ function terrainFeatures(model: MapModel, geometry: FeatureItem['geometryType'])
   return model.features.filter((f) => f.geometryType === geometry && f.terrain !== '');
 }
 
-function groupByTerrain(features: FeatureItem[]): Map<string, FeatureItem[]> {
+function idsOf({ id }: FeatureItem): string[] {
+  return id ? [id] : [];
+}
+
+function buildLabelOwners({ model }: GraphContext): RenderGraph['labelOwners'] {
+  const owners: RenderGraph['labelOwners'] = new Map();
+  for (const [terrain, features] of groupByTerrain(model.features)) {
+    const byLabel = new Map<string, FeatureRef>();
+    owners.set(terrain, byLabel);
+    for (const feature of features) {
+      const { label, atomLabels = {}, tags } = feature;
+      for (const name of new Set([label, ...Object.values(atomLabels)])) {
+        if (!name) continue;
+        const known = byLabel.get(name) ?? { ids: [], tags: [] };
+        byLabel.set(name, {
+          ids: [...known.ids, ...idsOf(feature)],
+          tags: [...new Set([...known.tags, ...tags])],
+        });
+      }
+    }
+  }
+  return owners;
+}
+
+function groupByTerrain(features: readonly FeatureItem[]): Map<string, FeatureItem[]> {
   const groups = new Map<string, FeatureItem[]>();
   for (const feature of features) {
     const group = groups.get(feature.terrain);
@@ -296,10 +321,14 @@ function depthsWithin(hexIds: Set<string>): Map<string, number> {
 }
 
 /** Center of the hex deepest inside `hexIds`; of equally deep ones, that nearest their middle. */
-function innermostCenter(hexIds: Iterable<string>, { size, top }: Geometry): Point {
+function innermostHex(
+  hexIds: Iterable<string>,
+  { size, top }: Geometry
+): { id: string; center: Point } {
   const ids = new Set(hexIds);
   const depths = depthsWithin(ids);
   const centers = [...ids].map((id) => ({
+    id,
     center: Hex.hexToPixel(Hex.hexFromId(id), size, top),
     depth: depths.get(id) ?? 0,
   }));
@@ -311,7 +340,7 @@ function innermostCenter(hexIds: Iterable<string>, { size, top }: Geometry): Poi
   return centers.reduce((best, candidate) => {
     if (candidate.depth !== best.depth) return candidate.depth > best.depth ? candidate : best;
     return remoteness(candidate.center) < remoteness(best.center) ? candidate : best;
-  }).center;
+  });
 }
 
 /** Distinct labels of the features that touch any of `hexIds`. */
@@ -337,6 +366,7 @@ function buildRegions(cells: RenderHexCell[], ctx: GraphContext): RenderRegion[]
       // A hex named inline, e.g. `... fill 1621[Pripet Marshes]`, is where the name goes.
       const named = atomLabelsWithin(hexIds, features);
       const featureLabels = labelsWithin(hexIds, features);
+      const anchor = innermostHex(named.length > 0 ? [named[0][0]] : hexIds, ctx);
       regions.push({
         id: `${terrain}:${firstHexId}`,
         terrain,
@@ -345,7 +375,8 @@ function buildRegions(cells: RenderHexCell[], ctx: GraphContext): RenderRegion[]
         hexIds: [...hexIds],
         outer,
         holes,
-        labelAnchor: innermostCenter(named.length > 0 ? [named[0][0]] : hexIds, ctx),
+        labelHexId: anchor.id,
+        labelAnchor: anchor.center,
       });
     }
   }
@@ -540,6 +571,7 @@ function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPo
       const existing = points.get(id);
       if (existing) {
         existing.label ??= ownLabel;
+        existing.ids.push(...idsOf(feature));
         return;
       }
       if (replaces) {
@@ -547,7 +579,8 @@ function buildPointFeatures(cells: RenderHexCell[], ctx: GraphContext): RenderPo
         exclusive.set(locationId, id);
       }
       const position = centers.get(locationId) ?? vertexPosition(locationId, ctx);
-      points.set(id, { id, kind, terrain, locationId, position, label: ownLabel, tags });
+      const ids = idsOf(feature);
+      points.set(id, { id, kind, terrain, locationId, position, label: ownLabel, ids, tags });
     });
   }
   return [...points.values()];
@@ -574,28 +607,44 @@ function featureMapLabel(
   const hexIds = feature.hexIds.filter(onMap);
   if (!label || geometryType !== 'hex' || hexIds.length === 0) return [];
   const line = lineOf(feature, onMap).flatMap((id) => centers.get(id) ?? []);
+  const { id: hexId, center } = innermostHex(hexIds, ctx);
+  const path = line.length > 0 ? line : undefined;
   return [
     {
       id: `label:${index}`,
       text: label,
       hexIds,
-      path: line.length > 0 ? line : undefined,
-      position: innermostCenter(hexIds, ctx),
+      path,
+      position: center,
+      hexId: path ? undefined : hexId,
+      ids: idsOf(feature),
+      tags: feature.tags,
     },
   ];
 }
 
 /** A label centered on each atom that the feature names inline, where it is on the map. */
 function atomMapLabels(
-  { index, geometryType, atomLabels = {} }: FeatureItem,
+  feature: FeatureItem,
   centers: Map<string, Point>,
   ctx: GraphContext
 ): RenderMapLabel[] {
+  const { index, geometryType, tags, atomLabels = {} } = feature;
   return Object.entries(atomLabels).flatMap(([atomId, text]) => {
     const place = atomPlace(atomId, geometryType, ctx);
     const hexIds = place?.hexIds.filter((id) => centers.has(id)) ?? [];
     if (!place || hexIds.length === 0) return [];
-    return [{ id: `label:${index}:${atomId}`, text, hexIds, position: place.position }];
+    return [
+      {
+        id: `label:${index}:${atomId}`,
+        text,
+        hexIds,
+        position: place.position,
+        hexId: geometryType === 'hex' ? atomId : undefined,
+        ids: idsOf(feature),
+        tags,
+      },
+    ];
   });
 }
 
@@ -658,5 +707,6 @@ export function buildRenderGraph(model: MapModel, options: RenderGraphOptions = 
     hexPaths: buildHexPaths(ctx),
     points: buildPointFeatures(hexes, ctx),
     mapLabels: buildMapLabels(hexes, ctx),
+    labelOwners: buildLabelOwners(ctx),
   };
 }

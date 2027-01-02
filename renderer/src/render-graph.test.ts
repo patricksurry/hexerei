@@ -684,3 +684,58 @@ terrain:
     });
   });
 });
+
+describe('which feature a name belongs to', () => {
+  const ownersOf = (graph: RenderGraph, terrain: string, label: string) =>
+    graph.labelOwners.get(terrain)?.get(label);
+
+  it('gathers the features of a river named in parts', () => {
+    const graph = graphOf([
+      'at: "0202/N", terrain: river, label: "Oka", id: upper, tags: "deep wide"',
+      'at: "0404/N", terrain: river, label: "Oka", id: lower, tags: "wide slow"',
+      'at: "0303/N", terrain: river, label: "Don"',
+    ]);
+    expect(ownersOf(graph, 'river', 'Oka')).toEqual({
+      ids: ['upper', 'lower'],
+      tags: ['deep', 'wide', 'slow'],
+    });
+    expect(ownersOf(graph, 'river', 'Don')).toEqual({ ids: [], tags: [] });
+  });
+
+  it('knows the feature that names an area inline', () => {
+    const graph = graphOf(['at: "0202 0203[Fen]", terrain: water, id: marsh']);
+    expect(ownersOf(graph, 'water', 'Fen')?.ids).toEqual(['marsh']);
+  });
+
+  it('gives the hex at which an area is named', () => {
+    const graph = graphOf(['at: "0202 - 0402 - 0404 - 0204 fill", terrain: water']);
+    const lake = graph.regions.find(({ terrain }) => terrain === 'water');
+    const hex = graph.hexes.find(({ id }) => id === lake?.labelHexId);
+    expect(hex?.center).toEqual(lake?.labelAnchor);
+  });
+
+  it('keeps the ids of every feature that makes up a place', () => {
+    const graph = graphOf([
+      'at: "0202 0303", terrain: city, id: towns',
+      'at: "0202", terrain: city, label: "Tula", id: tula',
+    ]);
+    expect(graph.points.map(({ ids }) => ids)).toEqual([['towns', 'tula'], ['towns']]);
+  });
+
+  it('gives free text its feature, and its hex where it has just one', () => {
+    const graph = graphOf([
+      'at: "0202", label: "MOSCOW", id: map-title, tags: big',
+      'at: "0303.NE[Pass] 0404.E[Ford]"',
+      'at: "0101 - 0501", label: "GERMANY"',
+    ]);
+    const hexLabelOf = (hexId?: string) => graph.hexes.find(({ id }) => id === hexId)?.label;
+    expect(
+      graph.mapLabels.map(({ text, ids, tags, hexId }) => [text, ids, tags, hexLabelOf(hexId)])
+    ).toEqual([
+      ['MOSCOW', ['map-title'], ['big'], '0202'],
+      ['Pass', [], [], undefined],
+      ['Ford', [], [], undefined],
+      ['GERMANY', [], [], undefined],
+    ]);
+  });
+});

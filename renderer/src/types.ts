@@ -43,12 +43,19 @@ export interface RenderRegion extends RenderOutline {
   /** Distinct labels of the features contributing to this region. */
   labels: string[];
   hexIds: string[];
-  /** Center of the hex deepest inside the region, where its name fits best. */
+  /** The hex deepest inside the region, where its name fits best, and its center. */
+  labelHexId: string;
   labelAnchor: Point;
 }
 
+/** The features that a name or symbol stands for, as the map identifies them. */
+export interface FeatureRef {
+  ids: string[];
+  tags: string[];
+}
+
 /** Text placed on the map by a feature without terrain, such as a country or a sea. */
-export interface RenderMapLabel {
+export interface RenderMapLabel extends FeatureRef {
   id: string;
   text: string;
   /** Hexes of the feature on the map. */
@@ -57,6 +64,8 @@ export interface RenderMapLabel {
   path?: Point[];
   /** Where the text is centered when it does not follow a line. */
   position: Point;
+  /** The hex it is centered on, unless it follows a line or is at a side or corner. */
+  hexId?: string;
 }
 
 /** One hexside, as traversed by a chain or crossed by a path. */
@@ -103,7 +112,7 @@ export interface RenderHexPath {
  */
 export type PointFeatureKind = 'settlement' | 'badge' | 'landmark' | 'vertex';
 
-export interface RenderPointFeature {
+export interface RenderPointFeature extends FeatureRef {
   id: string;
   kind: PointFeatureKind;
   terrain: string;
@@ -111,7 +120,6 @@ export interface RenderPointFeature {
   locationId: string;
   position: Point;
   label?: string;
-  tags: string[];
 }
 
 /** World-space cartographic primitives extracted from a map; independent of style and viewport. */
@@ -135,6 +143,8 @@ export interface RenderGraph {
   points: RenderPointFeature[];
   /** Text of features without terrain. */
   mapLabels: RenderMapLabel[];
+  /** By terrain and label, the features that give areas and lines that name. */
+  labelOwners: Map<string, Map<string, FeatureRef>>;
 }
 
 // --- Stage 3 contract: style packs and render options -----------------------
