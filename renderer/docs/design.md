@@ -193,11 +193,10 @@ Large maps (e.g., *The Russian Campaign* at 43×32 hexes, or small-screen/intera
   |---|---|---|
   | `coords` | 16 | Hex coordinates |
   | `scatter` | 16 | Scatter (60% below 38 px, full from 38 px) |
-  | `minorLabels` | 16 | Every settlement name and symbol in full, river names |
   | `sleepers` | 38 | Sleepers, bank ripples, scalloped woodlines (`fine`) |
-  | `badges` | 38 | Setup badges, names of defense lines and other overlays |
+  | `badges` | 38 | Setup badges |
 
-  Label scale and the minimum size of named landscapes still follow the preset. An explicit `'overview' | 'operational' | 'tactical'` ignores `minHexPx` and forces that preset.
+  Names do not depend on these: default CSS rules on the map's `zoom-` class enlarge or hide them, and a pack or map can override those. See [label-css-design.md](label-css-design.md). An explicit `'overview' | 'operational' | 'tactical'` ignores `minHexPx` and forces that preset.
 - Maps do not say which rivers and railroads are major, so the overview keeps all of them.
 - Seas and lakes (terrain bound to the pack's `water` recipe) are named in italic `waterLabelColor` with wide tracking; other landscapes in muted italic. Map labels follow a smoothed `<textPath>` through their line of hexes, always lettered left to right.
 - A recipe's `connectsTo` (e.g. `river: { connectsTo: ['water'] }` in the built-in packs) runs a line traced hex by hex on to the shore of an adjacent area of those recipes when the line ends beside one without an explicit `startEdge`/`endEdge`. With several such neighbors, it takes the one most nearly straight ahead.
@@ -222,6 +221,8 @@ export interface RenderOptions {
   viewRect?: WorldRect;
   detail?: DetailLevel;
   renderedHexPx?: number;
+  css?: string;                    // the map's own, after the pack's
+  margin?: SheetMargin;            // top, right, bottom, left, in hundredths of a hex
 }
 
 export interface StylePack {
@@ -311,6 +312,8 @@ renderer/
 │   ├── terrain-binding.ts         # Terrain key -> recipe lookup
 │   ├── path-topology.ts           # Junctions and shared track
 │   ├── label-placement.ts         # River names along curves
+│   ├── label-css.ts               # Classes, unit and default rules of names and symbols
+│   ├── stylesheet.ts              # CSS of pack and map, and what it may not contain
 │   ├── furniture.ts               # Neatline, title, compass
 │   ├── glyphs.ts                  # Trees, peaks, buildings, badges, compass rose
 │   ├── svg-defs.ts                # Filters, gradients, patterns

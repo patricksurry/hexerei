@@ -127,6 +127,11 @@ features:
     tags: victory
     properties: { victory_points: 10 }
 
+  # === Free text ===
+  - { id: title_lead, at: "1710", label: "Battle for" }
+  - { id: title, at: "1710", label: "MOSCOW" }
+  - { id: fire_and_movement, at: "2909", label: "FIRE & MOVEMENT" }
+
   # === Rivers ===
   - at: "1705/S 1805/NW 1805/N 1805/NE 1905/S 2005/NW 2005/N 2004/SE 2104/SW 2104/NW 2104/N 2103/SE"
     terrain: river
@@ -192,3 +197,31 @@ features:
   - at: "2703 - 2803 - 2804 - 2905 - 3005 - 3006 - 3006/SE"
     terrain: railroad
     label: "Moscow-Ryazan"
+
+extensions:
+  hexerei:
+    style:
+      pack: classic
+      margin: [0, 0, 0, 160] # room for the title
+      # Lettered like the printed map. 1px is 1/100 of a hex, measured from its center.
+      css: |
+        .label { font-family: Helvetica, Arial, sans-serif }
+        .label.terrain-city { font-size: 20px; font-weight: 700; text-anchor: start; transform: translate(16px, 22px) }
+        .label.terrain-major_city { font-size: 23px; text-transform: uppercase; text-anchor: start; transform: translate(34px, -3px) }
+        .label.hex-2201, .label.hex-2203 { text-anchor: middle; transform: translate(0, -14px) }
+        .label.hex-1907 { transform: translate(34px, 24px) }
+        .label.hex-2109, .label.hex-2707 { transform: translate(14px, -5px) }
+        .label.hex-2409 { transform: translate(14px, 8px) }
+        .label.hex-2403 { transform: translate(6px, 28px) }
+        .label.hex-3005 { text-anchor: end; transform: translate(-12px, 26px) }
+
+        .label.terrain-fortification { font-size: 20px; text-anchor: end; transform: translate(6px, -250px) rotate(-90deg) }
+        .label.id-mozhaisk_defense_line { transform: translate(6px, -213px) rotate(-90deg) }
+        .label.id-moscow_defense_line { transform: translate(-81px, -147px) rotate(-90deg) }
+        .zoom-operational .label.terrain-fortification { display: inline }
+
+        .zoom-overview .label.terrain-none { scale: none }
+        .label.id-title, .label.id-title_lead { letter-spacing: 0; fill-opacity: 1; text-anchor: start }
+        .label.id-title { font: 700 76px Helvetica, Arial, sans-serif; transform: translate(-88px, 40px) rotate(-90deg) }
+        .label.id-title_lead { font: 700 32px Georgia, serif; transform: translate(-162px, 40px) rotate(-90deg) }
+        .label.id-fire_and_movement { font: italic 900 26px Helvetica, Arial, sans-serif; letter-spacing: 0; fill-opacity: 1; transform: translate(0, 82px) }

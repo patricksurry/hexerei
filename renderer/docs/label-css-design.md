@@ -1,6 +1,6 @@
 # Styling labels with CSS
 
-**Status:** Draft 2, after review. Follows
+**Status:** Built. Follows
 [editing-improvements-design.md](../../editor/docs/editing-improvements-design.md#input-for-the-label-design).
 
 ## Goal
@@ -51,8 +51,12 @@ The outer group is ours and sets the origin and unit. The inner one is the autho
 the text by inheritance, and `.terrain-city text` works as well. `1px` is 1/100 of a hex, flat side to
 flat side, so `translate(50px, 0)` moves half a hex at any zoom.
 
-A name along a river starts from the spot and angle the renderer chose for it. A name that bends along
-a line of hexes keeps its curve; CSS changes its lettering.
+Some things start from somewhere other than the center of a hex:
+
+- Where a pack draws a town off center, the town and its name both start from where it is drawn.
+- An area or defense line starts from its innermost hex, or the one named inline.
+- A name along a river starts from the spot and angle the renderer chose for it.
+- A name that bends along a line of hexes keeps its curve; CSS changes its lettering.
 
 **Selectors.** One class says which part of a feature it is, and the others say which feature. Each
 kind has its own prefix, so a terrain named `label` or a tag named `city` cannot clash.
@@ -63,9 +67,13 @@ kind has its own prefix, so a terrain named `label` or a tag named `city` cannot
 | `.symbol`        | The drawing of a city or other point feature                              |
 | `.terrain-city`  | By terrain key; `.terrain-none` for free text                             |
 | `.tag-objective` | By tag                                                                    |
-| `.hex-1804`      | By the hex it is anchored to. Punctuation becomes `-`, as in `.hex-03-04` |
+| `.hex-1804`      | By the hex it is in. Punctuation becomes `-`, as in `.hex-03-04`          |
 | `.id-smolensk`   | By the feature's `id`                                                     |
 | `.rank-1` to `3` | By importance, see below                                                  |
+
+Names along a river or a line of hexes, and anything on a hexside or corner, are in no single hex and so
+have no `.hex-` class; use `.id-`. A name that several features share is drawn once and has the ids and
+tags of them all.
 
 `id` is a class and not `#smolensk` because a feature's name and symbol are separate elements, and an
 `id` may be used only once.
@@ -81,13 +89,16 @@ cannot see. What is now a table in the code becomes default rules that anyone ca
 .zoom-operational .rank-3      { display: none }
 ```
 
-Rank 1 is major cities, victory places and large landscapes; 2 is other places and rivers; 3 is defense
-lines and other overlays. This replaces the `minorLabels` setting of style packs, and the part of
-`badges` that hides names. Scatter and fine detail stay in code: leaving out thousands of trees, rather
-than hiding them, is what keeps the overview fast.
+Rank 1 is free text, major cities, victory places and large landscapes; 2 is other places and rivers; 3
+is defense lines and other overlays. This replaces the `minorLabels` setting of style packs, and the part
+of `badges` that hides names. Curved names have the class `.curved` and are not scaled, which would
+enlarge their curve; their default font is larger on an overview instead.
+
+Scatter and fine detail stay in code: leaving out thousands of trees, rather than hiding them, is what
+keeps the overview fast.
 
 **Order.** Defaults, then the pack's `css`, then the map's. Default lettering is written as SVG
-attributes, which any rule beats. Default positions are rules such as `.label.terrain-city`, so to move
+attributes, which any rule beats. Default positions are rules of two classes, so to move
 something, name its part too: `.label.hex-1804`, not `.hex-1804`. That also avoids moving the name and
 the symbol together by accident. Without any CSS the maps look as they do now.
 

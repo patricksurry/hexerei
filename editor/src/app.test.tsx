@@ -20,6 +20,14 @@ function editorView(): EditorView {
   return view;
 }
 
+// These tests write their own extensions and features, so they start from a map without lettering.
+vi.mock('./lib/sample-maps', async (importOriginal) => {
+  const { SAMPLE_MAPS: samples } = await importOriginal<typeof import('./lib/sample-maps')>();
+  const plain = (yaml: string) =>
+    yaml.replace(/ {2}# === Free text ===\n(.+\n)+\n/, '').replace(/\nextensions:\n[\s\S]*$/, '');
+  return { SAMPLE_MAPS: samples.map((sample) => ({ ...sample, yaml: plain(sample.yaml) })) };
+});
+
 const stage = () => screen.getByTestId('map-stage');
 const statusBar = () => screen.getByRole('status', { name: 'Map status' });
 /** The map is drawn in a shadow root, apart from the page. */

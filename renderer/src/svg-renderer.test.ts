@@ -675,7 +675,8 @@ features:
         }
         expect(countIn(overview, '[data-part=sleepers]')).toBe(0);
         // Moscow is a major city, Tula a victory city.
-        expect(textsIn(overview, 'labels').sort()).toEqual(['Moscow', 'Tula']);
+        const freeText = ['Battle for', 'FIRE & MOVEMENT', 'MOSCOW'];
+        expect(textsIn(overview, 'labels').sort()).toEqual([...freeText, 'Moscow', 'Tula']);
       }
     });
 

@@ -33,6 +33,8 @@ extensions:
 - `style`: `pack`, `grid`, `region_noise`, `path_relaxation`, `river_meander` and `seed`. All are
   optional, and only values that differ from the pack's defaults are written. So `seed` appears only
   when someone chose one, to make that exact rendering reproducible.
+- `style.css` and `style.margin`: see [label-css-design.md](../../renderer/docs/label-css-design.md).
+  The menus never write them. They apply in X-Ray too, so that names can be compared with the scan.
 - Everything is optional, and other tools may ignore it. Terrain meaning never goes here.
 
 | In the YAML | In the browser |
