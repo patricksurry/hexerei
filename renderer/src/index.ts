@@ -28,6 +28,7 @@ export {
   topographicStyle,
   watercolorStyle,
 } from './style-packs/index.js';
+export { findForbiddenCss } from './stylesheet.js';
 export { renderSvg } from './svg-renderer.js';
 
 export type {
@@ -53,6 +54,7 @@ export type {
   RenderRegion,
   ResolvedDetailLevel,
   ScatterGlyph,
+  SheetMargin,
   SleeperStyle,
   StrokeLayer,
   StylePack,

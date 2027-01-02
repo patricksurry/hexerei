@@ -27,6 +27,7 @@ import { createRenderContext, type RenderContext } from './render-context.js';
 import { buildRenderGraph } from './render-graph.js';
 import { connectToShores } from './river-mouths.js';
 import { resolveStylePack } from './style-packs/index.js';
+import { stylesheet } from './stylesheet.js';
 import {
   type Attributes,
   element,
@@ -979,6 +980,7 @@ export function renderSvg(
   const ctx = createRenderContext(graph, resolveStylePack(style), options);
   const layers = renderLayers(ctx);
   const plugins = renderPlugins(ctx, options);
+  const css = stylesheet([ZOOM_CSS, String(ctx.defaultPositions), ctx.style.css, options.css]);
 
   const { x, y, width, height } = rectAttributes(ctx.view);
   const viewBox = [x, y, width, height].map((value) => formatNumber(Number(value))).join(' ');
@@ -988,7 +990,7 @@ export function renderSvg(
     join(
       // The document's accessible name.
       graph.title && element('title', {}, escapeXml(graph.title)),
-      element('style', {}, escapeXml(ZOOM_CSS + ctx.defaultPositions.toString())),
+      element('style', {}, css),
       element('defs', {}, ctx.defs.toString() + plugins.defs),
       layers,
       plugins.layers

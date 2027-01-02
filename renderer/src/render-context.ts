@@ -1,4 +1,4 @@
-import { DefaultPositions } from './label-css.js';
+import { cssUnit, DefaultPositions } from './label-css.js';
 import { jitterPoint } from './organic-geometry.js';
 import { boundsOf } from './polygon.js';
 import { SvgDefs } from './svg-defs.js';
@@ -191,7 +191,16 @@ export function createRenderContext(
   const hasTitle = style.furniture.showTitle && Boolean(graph.title);
   const headerHeight = hasTitle || style.furniture.showCompass ? HEADER_HEIGHT * hexSize : 0;
   const margins = grow(bounds, SHEET_MARGIN * hexSize);
-  const sheet = { ...margins, minY: margins.minY - headerHeight };
+  const header = { ...margins, minY: margins.minY - headerHeight, maxY: margins.minY };
+  const [top, right, bottom, left] = (options.margin ?? [0, 0, 0, 0]).map(
+    (length) => length * cssUnit(hexSize)
+  );
+  const sheet = {
+    minX: margins.minX - left,
+    minY: header.minY - top,
+    maxX: margins.maxX + right,
+    maxY: margins.maxY + bottom,
+  };
   const view = options.viewRect ?? sheet;
   const paintArea = grow(view, BLEED_MARGIN * hexSize);
   const seed = options.seed ?? style.seed ?? 0;
@@ -210,7 +219,7 @@ export function createRenderContext(
     hexLabels: new Map(graph.hexes.map(({ id, label }) => [id, label])),
     defaultPositions: new DefaultPositions(),
     sheet,
-    header: headerHeight > 0 ? { ...sheet, maxY: margins.minY } : undefined,
+    header: headerHeight > 0 ? header : undefined,
     view,
     paintArea,
     isVisible: (...points) => points.length > 0 && intersects(boundsOf(points), paintArea),

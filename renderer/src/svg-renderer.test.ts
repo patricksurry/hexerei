@@ -988,6 +988,68 @@ features:
     });
   });
 
+  describe('CSS of the pack and the map', () => {
+    const graph = graphOf(['at: "0202", terrain: city, label: "Tula"']);
+    const pack = createStylePack('classic', { css: '.label { fill: navy }' });
+    const cssOf = (document: Document) => document.querySelector('style')?.textContent ?? '';
+
+    it('follows the defaults: first the pack, then the map', () => {
+      const css = cssOf(render(graph, pack, { css: '.label { fill: red }' }));
+      const order = ['.label.at_', 'fill: navy', 'fill: red'].map((text) => css.indexOf(text));
+      expect(order[0]).toBeGreaterThanOrEqual(0);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
+    it('can hide names, or show those that the zoom hides', () => {
+      const shown = (css: string, detail: DetailLevel) =>
+        textsIn(render(graph, 'classic', { css, detail }), 'labels');
+      expect(shown('.label.hex-0202 { display: none }', 'tactical')).toEqual([]);
+      expect(shown('', 'overview')).toEqual([]);
+      expect(shown('.zoom-overview .label.hex-0202 { display: inline }', 'overview')).toEqual([
+        'Tula',
+      ]);
+    });
+
+    it('leaves out CSS that could load something, and keeps the rest', () => {
+      const css = '.label { fill: url(//example.com/x) }';
+      const document = render(graph, pack, { css, detail: 'operational' });
+      expect(cssOf(document)).not.toContain('example.com');
+      expect(cssOf(document)).toContain('fill: navy');
+      expect(textsIn(document, 'labels')).toEqual(['Tula']);
+    });
+
+    it('stays text, whatever is in it', () => {
+      const css = '</style><script>alert(1)</script> g > .label { fill: red } /* & */';
+      const svg = renderSvg(graph, 'classic', { css });
+      expect(cssOf(parse(svg))).toContain(css);
+      // The editor's page parses it as HTML.
+      const host = document.createElement('div');
+      host.innerHTML = svg;
+      expect(host.querySelector('script')).toBeNull();
+      expect(host.querySelector('style')?.textContent).toContain(css);
+    });
+  });
+
+  describe('a margin around the map', () => {
+    const boxOf = (document: Document) =>
+      document.documentElement.getAttribute('viewBox')?.split(' ').map(Number) ?? [];
+    const titleX = (document: Document) =>
+      Number(layer(document, 'furniture')?.querySelector('text')?.getAttribute('x'));
+
+    it('makes the sheet larger by hundredths of a hex: top, right, bottom, left', () => {
+      const plain = render(moscowGraph, 'watercolor');
+      const wide = render(moscowGraph, 'watercolor', { margin: [100, 200, 300, 400] });
+      const hex = Math.sqrt(3) * R;
+      const [x, y, width, height] = boxOf(plain);
+      const box = boxOf(wide);
+      expect(box[0]).toBeCloseTo(x - 4 * hex, 1);
+      expect(box[1]).toBeCloseTo(y - hex, 1);
+      expect(box[2]).toBeCloseTo(width + 6 * hex, 1);
+      expect(box[3]).toBeCloseTo(height + 4 * hex, 1);
+      expect(titleX(wide)).toBe(titleX(plain));
+    });
+  });
+
   describe('river mouths', () => {
     const ends = (graph: RenderGraph, style: StylePack | string = 'classic') => {
       const d = layer(render(graph, style), 'edges')?.querySelector('path')?.getAttribute('d');

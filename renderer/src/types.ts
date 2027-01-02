@@ -162,7 +162,14 @@ export interface RenderOptions {
   detail?: DetailLevel;
   /** Approximate on-screen hex radius in pixels, used when `detail` is 'auto'. */
   renderedHexPx?: number;
+  /** The map's own CSS, which follows that of the style pack. See docs/label-css-design.md. */
+  css?: string;
+  /** Extra paper around the map. */
+  margin?: SheetMargin;
 }
+
+/** Top, right, bottom and left, in hundredths of a hex from flat side to flat side. */
+export type SheetMargin = readonly [top: number, right: number, bottom: number, left: number];
 
 export interface TerrainTexture {
   /** URL or data URI of the tile image. */
@@ -363,6 +370,9 @@ export interface StylePack {
    * CSS breakpoint. Each defaults to the size at which its preset level of detail begins.
    */
   minHexPx?: LayerBreakpoints;
+
+  /** Styles names and symbols; see docs/label-css-design.md. */
+  css?: string;
 
   plugins?: StylePackPlugin[];
 }
