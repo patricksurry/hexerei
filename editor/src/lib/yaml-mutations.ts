@@ -134,11 +134,16 @@ function isJoinable(model: MapModel, item: unknown, geometry: GeometryType): boo
   return geometry === 'edge' || (!!terrain && hexTerrainRole(terrain, model) !== 'path');
 }
 
-/** Writes `path` in place of an `at:` value, which may be a block that ends with its line. */
+/**
+ * Writes `path` in place of an `at:` value, which may be a block: that ends with its line, and may
+ * have a comment beside its `>` or `|`.
+ */
 function replaceAt(source: string, atNode: unknown, path: string): TextEdit {
   const [from, to] = rangeOf(atNode);
-  const lineEnd = source.slice(from, to).endsWith('\n') ? '\n' : '';
-  return { from, to, insert: `${JSON.stringify(path)}${lineEnd}` };
+  const text = source.slice(from, to);
+  const comment = /^[>|][^\s#]*([ \t]+#.*)/.exec(text)?.[1] ?? '';
+  const lineEnd = text.endsWith('\n') ? '\n' : '';
+  return { from, to, insert: `${JSON.stringify(path)}${comment}${lineEnd}` };
 }
 
 /** Adds, toggles or removes an atom in the `at:` of the feature at `index`. */

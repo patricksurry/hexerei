@@ -68,6 +68,8 @@ export function useUnderlay(input: UnderlayInput) {
   const scan = isExpected ? input.scan : undefined;
   const url = useObjectUrl(scan?.image);
   const [imageSize, setImageSize] = useState<Size>();
+  /** The image that the browser turned out not to show. */
+  const [unshowable, setUnshowable] = useState<Blob>();
   const [started, setFlow] = useState<CalibrationFlow>(cancelCalibration());
   // Undoing the loading of a scan takes it away in the middle of calibrating it.
   const flow = scan ? started : cancelCalibration();
@@ -116,7 +118,14 @@ export function useUnderlay(input: UnderlayInput) {
 
   const onImageError = () => {
     setFlow(cancelCalibration());
-    if (scan) report(`This browser cannot show ${scan.name}`);
+    if (!scan) return;
+    setUnshowable(scan.image);
+    report(`This browser cannot show ${scan.name}`);
+  };
+
+  const calibrate = () => {
+    if (scan && scan.image === unshowable) onImageError();
+    else setFlow(startCalibration());
   };
 
   /** Suggests the hex at the corner in view; until the scan is lined up, the click says nothing. */
@@ -159,7 +168,7 @@ export function useUnderlay(input: UnderlayInput) {
     onImageLoad: setImageSize,
     clear,
     onImageError,
-    calibrate: () => setFlow(startCalibration()),
+    calibrate,
     scanClick,
     confirm,
     cancel: () => setFlow(cancelCalibration()),

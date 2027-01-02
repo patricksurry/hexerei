@@ -765,6 +765,24 @@ features:
       expect((input as HTMLInputElement).selectionStart).toBe(2);
     });
 
+    it('stays where it was panned to when the YAML is edited meanwhile', async () => {
+      await openApp();
+      loadScan();
+      vi.spyOn(scan(), 'naturalWidth', 'get').mockReturnValue(1000);
+      vi.spyOn(scan(), 'naturalHeight', 'get').mockReturnValue(700);
+      fireEvent.load(scan());
+      const view = () =>
+        stage().querySelector<HTMLElement>('.underlay-layer .world')?.style.transform;
+      const before = view();
+      fireEvent.wheel(stage(), { deltaY: -400, clientX: 300, clientY: 200 });
+      const panned = view();
+      expect(panned).not.toBe(before);
+      type(yamlText().replace('title: "Battle for Moscow"', 'title: "Renamed"'));
+      await waitFor(() => expect(mapSvg()).toHaveTextContent('Renamed'));
+      expect(calibration()).not.toBeNull();
+      expect(view()).toBe(panned);
+    });
+
     it('keeps the first mark where the scan was clicked', async () => {
       await openApp();
       loadScan();
@@ -826,6 +844,9 @@ features:
       expect(calibration()).toBeNull();
       expect(mapSvg()).toBeVisible();
       expect(statusBar()).toHaveTextContent('This browser cannot show scan.heic');
+      choose('Underlay', 'Calibrate (2-point)');
+      expect(calibration()).toBeNull();
+      expect(mapSvg()).toBeVisible();
     });
 
     it('loads under the map, and clears', async () => {

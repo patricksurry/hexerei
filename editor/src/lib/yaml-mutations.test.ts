@@ -233,6 +233,13 @@ describe('short paths', () => {
   });
 });
 
+it('keeps a comment beside the header of a block', () => {
+  const source = MAP.replace('"0202 0303" # woods', '> # woods\n      0202\n      0303');
+  expect(edited(1, hex('0404'), 'toggle', source).yaml).toBe(
+    MAP.replace('"0202 0303" # woods', '"0202, 0303, 0404" # woods')
+  );
+});
+
 describe('simplifyPaths', () => {
   const Features = `features:
   - at: "@all"

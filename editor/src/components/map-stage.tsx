@@ -185,13 +185,13 @@ export function MapStage(props: MapStageProps) {
     setView((current) => panView(current, dx * current.scale, dy * current.scale));
   }
   // A map of another size, or another corner of the scan, is shown afresh.
-  const mapKey = JSON.stringify(graph.bounds);
-  const shown = useRef<{ mapKey: string; focus?: ScanFocus } | null>(null);
+  const viewKey = JSON.stringify([graph.bounds, focus]);
+  const shown = useRef('');
   useEffect(() => {
-    if (shown.current?.mapKey === mapKey && shown.current.focus === focus) return;
-    shown.current = { mapKey, focus };
+    if (shown.current === viewKey) return;
+    shown.current = viewKey;
     show(focus);
-  }, [mapKey, focus, show]);
+  }, [viewKey, focus, show]);
   useEffect(() => onScaleChange(view.scale), [view.scale, onScaleChange]);
 
   useEffect(() => {

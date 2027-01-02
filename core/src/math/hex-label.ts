@@ -35,10 +35,8 @@ function fromLetters(letters: string): number {
 }
 
 function compile(format: string): LabelPattern | undefined {
-  // RRCC and CCRR are common names for YYXX and XXYY.
-  const pattern = /^[RC]+$/.test(format)
-    ? format.replaceAll('R', 'Y').replaceAll('C', 'X')
-    : format;
+  // Rows and columns are also written R and C, as in RRCC for YYXX.
+  const pattern = /[XYA]/.test(format) ? format : format.replaceAll('R', 'Y').replaceAll('C', 'X');
   const parts = pattern.match(/X+|Y+|A+|[^XYA]+/g) ?? [];
   const isNumber = (part?: string) => part !== undefined && /^[XY]/.test(part);
   const columns = parts.filter((part) => /^[XA]/.test(part));
