@@ -21,7 +21,7 @@ export function useMapExtension(yaml: string) {
   const extension = useMemo(() => {
     const doc = parseDocument(yaml);
     return doc.errors.length === 0 && isMap(doc.contents)
-      ? readMapExtension(doc.contents)
+      ? readMapExtension(doc.contents, yaml)
       : undefined;
   }, [yaml]);
   if (extension) lastGood.current = extension;

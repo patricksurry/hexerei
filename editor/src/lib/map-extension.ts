@@ -4,7 +4,13 @@
  * changes only the text of the values that differ, so comments, other tools' keys and formatting
  * stay as they were.
  */
-import type { BuiltInStyleId, GridMode, Point } from '@hexmap/renderer';
+import {
+  type BuiltInStyleId,
+  findForbiddenCss,
+  type GridMode,
+  type Point,
+  type SheetMargin,
+} from '@hexmap/renderer';
 import {
   isAlias,
   isCollection,
@@ -26,7 +32,7 @@ import {
   type StyleKnobs,
   XRAY_STYLE_ID,
 } from './styles';
-import { type Range, rangeOf } from './yaml-ast';
+import { type Range, rangeOf, stringValue } from './yaml-ast';
 import { applyEdit, type TextEdit } from './yaml-mutations';
 
 /** A hex, by its label on the map, and the pixel of its center on the scan. */
@@ -47,6 +53,8 @@ export interface UnderlayHint {
 export interface StyleHint {
   pack?: BuiltInStyleId;
   knobs: Partial<StyleKnobs>;
+  css?: string;
+  margin?: SheetMargin;
 }
 
 export interface MapExtension {
@@ -92,12 +100,42 @@ function pairsAlong(root: unknown, path: readonly string[]): Pair[] {
 
 // --- Reading ---------------------------------------------------------------
 
+function isSheetMargin(value: unknown): value is SheetMargin {
+  const isLength = (side: unknown) => typeof side === 'number' && side >= 0 && side < Infinity;
+  return Array.isArray(value) && value.length === 4 && value.every(isLength);
+}
+
 class Reader {
   readonly problems: MapExtension['problems'] = [];
 
-  private warn(node: unknown, message: string): undefined {
-    this.problems.push({ range: rangeOf(node), message });
+  constructor(private readonly source: string) {}
+
+  private warn(node: unknown, message: string, range = rangeOf(node)): undefined {
+    this.problems.push({ range, message });
     return undefined;
+  }
+
+  private margin(node: unknown): SheetMargin | undefined {
+    const margin: unknown = isSeq(node) ? node.toJSON() : undefined;
+    if (isSheetMargin(margin)) return margin;
+    return this.warn(node, 'style.margin needs [top, right, bottom, left], in hundredths of a hex');
+  }
+
+  private css(node: unknown): string | undefined {
+    const css = stringValue(node);
+    if (css === undefined) return this.warn(node, 'style.css should be text');
+    const forbidden = findForbiddenCss(css);
+    if (!forbidden) return css;
+    const { text } = forbidden;
+    // The same text in the YAML, unless escapes there spell it differently.
+    const [from, to] = rangeOf(node);
+    const written = findForbiddenCss(this.source.slice(from, to));
+    const start = from + (written?.index ?? 0);
+    return this.warn(
+      node,
+      `CSS in a map may not use ${text}, so none of it is applied`,
+      written?.text === text ? [start, start + text.length] : [from, to]
+    );
   }
 
   private pixel(pair: Pair): AnchorRef | undefined {
@@ -137,8 +175,17 @@ class Reader {
     };
   }
 
+  private sheet(node: unknown): Pick<StyleHint, 'css' | 'margin'> {
+    const css = pairAt(node, 'css')?.value ?? null;
+    const margin = pairAt(node, 'margin')?.value ?? null;
+    return {
+      css: isNull(css) ? undefined : this.css(css),
+      margin: isNull(margin) ? undefined : this.margin(margin),
+    };
+  }
+
   style(node: unknown): StyleHint {
-    const hint: StyleHint = { knobs: {} };
+    const hint: StyleHint = { knobs: {}, ...this.sheet(node) };
     const scalar = (key: string) => {
       const value = pairAt(node, key)?.value;
       return isScalar(value) && value.value !== null ? value : undefined;
@@ -164,9 +211,9 @@ class Reader {
   }
 }
 
-/** Reads the block from the contents of a parsed map. */
-export function readMapExtension(root: unknown): MapExtension {
-  const reader = new Reader();
+/** Reads the block from the contents of a parsed map and the text it was parsed from. */
+export function readMapExtension(root: unknown, source: string): MapExtension {
+  const reader = new Reader(source);
   const block = BLOCK_PATH.reduce((map, key) => reader.settings(map, key), root);
   return {
     underlay: reader.underlay(reader.settings(block, 'underlay')),
@@ -387,7 +434,7 @@ function writeSection(
     after.errors.length === 0 &&
     outlineWithout(after.contents, section, keys) ===
       outlineWithout(before.contents, section, keys) &&
-    isAsMeant(readMapExtension(after.contents));
+    isAsMeant(readMapExtension(after.contents, written));
   return isSafe ? written : undefined;
 }
 

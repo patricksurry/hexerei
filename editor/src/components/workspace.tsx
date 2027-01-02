@@ -184,7 +184,8 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   });
   useFileDrop(underlay.load, api.openFile);
 
-  // X-Ray leaves the map's own style as it was.
+  // X-Ray leaves the map's own style as it was, but names must lie as they do on the scan.
+  const { css, margin } = extension.style;
   const renderStyleId = xray ? XRAY_STYLE_ID : packId;
   const moving = preview?.draft === session.draft ? preview.knobs : undefined;
   const renderKnobs = useMemo(
@@ -195,9 +196,14 @@ export function Workspace({ api, session, message, setMessage }: WorkspaceProps)
   const { svg, ms } = useMemo(() => {
     if (!graph) return { svg: '', ms: 0 };
     const start = performance.now();
-    const markup = renderSvg(graph, style, { detail, renderedHexPx: graph.hexSize * renderScale });
+    const markup = renderSvg(graph, style, {
+      detail,
+      renderedHexPx: graph.hexSize * renderScale,
+      css,
+      margin,
+    });
     return { svg: markup, ms: Math.round(performance.now() - start) };
-  }, [graph, style, detail, renderScale]);
+  }, [graph, style, detail, renderScale, css, margin]);
 
   const editing = useMapEditing({
     yaml: session.draft,

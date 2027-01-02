@@ -621,6 +621,20 @@ features:
       expect([select('Style').value, select('Grid').value]).toEqual(['topographic', 'dots']);
     });
 
+    it('applies the CSS and margin in the YAML, in X-Ray too', async () => {
+      await openApp();
+      const widthOf = () => Number(mapRoot()?.querySelector('svg')?.getAttribute('width'));
+      const before = widthOf();
+      const css = '.label.hex-1804 { fill: red }';
+      type(`${BFM}extensions: { hexerei: { style: { margin: [0, 0, 0, 100], css: "${css}" } } }\n`);
+      const styleText = () => mapRoot()?.querySelector('style')?.textContent;
+      expect(styleText()).toContain(css);
+      expect(widthOf()).toBeCloseTo(before + Math.sqrt(3) * bfmGraph.hexSize, 1);
+      openMenu('View');
+      fireEvent.change(select('Style'), { target: { value: 'xray' } });
+      expect(styleText()).toContain(css);
+    });
+
     it('previews a slider while it moves, and writes it once let go', async () => {
       await openApp();
       openMenu('View');

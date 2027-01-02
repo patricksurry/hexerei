@@ -203,7 +203,7 @@ class Analyzer {
 
   /** Warns about values of the editor's own block that it has to ignore. */
   extension(doc: Document, hexPath: HexPath, mesh: HexMesh): void {
-    const { problems, underlay } = readMapExtension(doc.contents);
+    const { problems, underlay } = readMapExtension(doc.contents, this.source);
     for (const { range, message } of problems) this.report(range, 'warning', message);
     for (const { label, range } of underlay?.anchors ?? []) {
       if (!isHexOnMap(label, hexPath, mesh)) {

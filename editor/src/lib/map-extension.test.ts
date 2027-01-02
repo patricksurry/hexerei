@@ -21,11 +21,20 @@ const BLOCK = `extensions:
       pack: classic
       seed: 7
 `;
+const CSS_BLOCK = `extensions:
+  hexerei:
+    style:
+      margin: [0, 10, 20.5, 150] # for the title
+      css: |
+        .label.terrain-city { font-weight: 700 }
+        .label.hex-0101 { text-anchor: end } /* Rzhev */
+      pack: classic
+`;
 const ANCHORS = [
   { label: '0101', image: { x: 10, y: 20.5 } },
   { label: '0505', image: { x: 300, y: 400 } },
 ];
-const read = (source: string | undefined) => readMapExtension(parseDocument(source ?? '').contents);
+const read = (source = '') => readMapExtension(parseDocument(source).contents, source);
 const classic = defaultKnobs('classic');
 
 describe('reading the hexerei extension', () => {
@@ -59,6 +68,57 @@ describe('reading the hexerei extension', () => {
         seed: 4,
       },
     });
+  });
+
+  it('reads CSS and the margin', () => {
+    const { style, problems } = read(MAP + CSS_BLOCK);
+    expect(style.css).toBe(
+      '.label.terrain-city { font-weight: 700 }\n.label.hex-0101 { text-anchor: end } /* Rzhev */\n'
+    );
+    expect(style.margin).toEqual([0, 10, 20.5, 150]);
+    expect(problems).toEqual([]);
+  });
+
+  it.each([
+    '[1, 2, 3]',
+    '[1, 2, 3, -4]',
+    '[1, 2, 3, wide]',
+    '20',
+    '[1, 2, 3, .inf]',
+  ])('warns about a margin of %s', (margin) => {
+    const source = (MAP + CSS_BLOCK).replace('[0, 10, 20.5, 150]', margin);
+    const { style, problems } = read(source);
+    expect(style.margin).toBeUndefined();
+    expect(problems.map(({ message }) => message)).toEqual([
+      'style.margin needs [top, right, bottom, left], in hundredths of a hex',
+    ]);
+    expect(source.slice(...problems[0].range)).toBe(margin);
+  });
+
+  it.each([
+    ['in a block', CSS_BLOCK.replace('text-anchor: end', 'fill: url(x.png)')],
+    ['on one line', 'extensions: { hexerei: { style: { css: "a { fill: url(x.png) }" } } }\n'],
+  ])('warns about CSS that could load something, where it is %s', (_, block) => {
+    const { style, problems } = read(MAP + block);
+    expect(style.css).toBeUndefined();
+    expect(problems.map(({ message }) => message)).toEqual([
+      'CSS in a map may not use url(, so none of it is applied',
+    ]);
+    expect((MAP + block).slice(...problems[0].range)).toBe('url(');
+  });
+
+  it('points at the whole text when what is wrong was written with escapes', () => {
+    const block = 'extensions: { hexerei: { style: { css: "a{fill:u\\x72l(x)}" } } }\n';
+    const { problems } = read(MAP + block);
+    expect((MAP + block).slice(...problems[0].range)).toBe('"a{fill:u\\x72l(x)}"');
+  });
+
+  it('warns about CSS that is not text', () => {
+    const { style, problems } = read(
+      'extensions: { hexerei: { style: { css: { label: bold } } } }\n'
+    );
+    expect(style.css).toBeUndefined();
+    expect(problems.map(({ message }) => message)).toEqual(['style.css should be text']);
   });
 
   it.each([
@@ -191,6 +251,9 @@ describe('writing the style', () => {
   });
 
   it('removes knobs that are back at their defaults', () => {
+    expect(writeStyle(MAP + CSS_BLOCK, 'watercolor', defaultKnobs('watercolor'))).toBe(
+      (MAP + CSS_BLOCK).replace('pack: classic', 'pack: watercolor')
+    );
     expect(writeStyle(MAP + BLOCK, 'classic', classic)).toBe(
       (MAP + BLOCK).replace('      seed: 7\n', '')
     );
